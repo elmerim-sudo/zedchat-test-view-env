@@ -60,22 +60,46 @@ const DashboardOverView = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // 🔥 Stripe Checkout avaus (sama kuin PremiumFeatureOverlay)
+  // ✅ Stripe Checkout avaus (parempi virheenkäsittely)
   const handleUpgrade = async () => {
+    if (isUpgrading) return;
+
     try {
       setIsUpgrading(true);
 
       const res = await fetch("/api/stripe/checkout", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
       });
 
-      const data = await res.json();
+      const payload = await res.json().catch(() => null);
 
-      if (data.url) {
-        window.location.href = data.url;
+      if (!res.ok) {
+        console.error("[UPGRADE ERROR] /api/stripe/checkout failed", {
+          status: res.status,
+          payload,
+        });
+
+        alert(
+          payload?.message
+            ? `${payload?.error || "Virhe"}: ${payload.message}`
+            : payload?.error || `Stripe checkout failed (${res.status})`
+        );
+        return;
       }
+
+      if (!payload?.url || typeof payload.url !== "string") {
+        console.error("[UPGRADE ERROR] Missing checkout URL", payload);
+        alert("Maksusivun URL puuttuu palvelimen vastauksesta.");
+        return;
+      }
+
+      window.location.assign(payload.url);
     } catch (err) {
-      console.error("Checkout error:", err);
+      console.error("[UPGRADE ERROR] Checkout request crashed:", err);
+      alert("Maksusivun avaus epäonnistui. Katso console ja Vercel logs.");
     } finally {
       setIsUpgrading(false);
     }
@@ -114,7 +138,6 @@ const DashboardOverView = () => {
 
   return (
     <div className="p-6 md:p-8 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-500">
-
       {/* ================= ASENNUS STEPS ================= */}
       <section className="space-y-4">
         <h3 className="text-lg font-medium text-white">
@@ -156,10 +179,8 @@ const DashboardOverView = () => {
 
       {/* ================= MAIN GRID ================= */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
         {/* LEFT SIDE */}
         <div className="lg:col-span-2 space-y-8">
-
           {/* TIETOPANKKI */}
           <Card className="border-white/5 bg-[#0A0A0E]">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -172,9 +193,7 @@ const DashboardOverView = () => {
                 className="h-8 text-xs border-white/10 bg-transparent text-zinc-400 hover:text-white hover:bg-white/12"
                 asChild
               >
-                <Link href="/dashboard/knowledge">
-                  Hallitse lähteitä
-                </Link>
+                <Link href="/dashboard/knowledge">Hallitse lähteitä</Link>
               </Button>
             </CardHeader>
 
@@ -220,7 +239,6 @@ const DashboardOverView = () => {
 
         {/* RIGHT SIDE */}
         <div className="space-y-8">
-
           {/* ================= WIDGET CARD ================= */}
           <Card
             className={cn(
@@ -302,7 +320,6 @@ const DashboardOverView = () => {
               )}
             </CardContent>
           </Card>
-
         </div>
       </div>
     </div>
