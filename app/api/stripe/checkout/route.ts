@@ -28,7 +28,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // ✅ HARD FIX: käytä nykyistä hostia (www / apex / preview)
+    // Käytä samaa hostia mistä pyyntö tuli (www / apex / preview)
     const origin = new URL(req.url).origin;
 
     const session = await stripe.checkout.sessions.create({
@@ -42,23 +42,33 @@ export async function POST(req: Request) {
         },
       ],
 
-      // ✅ ALV / verot näkyviin ja lasketaan automaattisesti
+      // ✅ Tämä on pakollinen API-checkoutissa jos haluat verot Stripe Taxilla
       automatic_tax: { enabled: true },
 
-      // ✅ Stripe tarvitsee osoitteen verolaskentaan
+      // ✅ Checkout kerää osoitteen verolaskentaa varten
       billing_address_collection: "required",
 
-      // (valinnainen mutta hyödyllinen B2B:lle)
+      // ✅ (valinnainen) yritysasiakkaille VAT ID -kenttä
       tax_id_collection: { enabled: true },
 
-      // ✅ HARD FIX: paluu samaan domainiin mistä checkout avattiin
+      // ✅ Paluu samaan domainiin (ei preview-redirect-bugia)
       success_url: `${origin}/dashboard/settings?stripe=success`,
       cancel_url: `${origin}/dashboard/settings?stripe=canceled`,
     });
 
     return NextResponse.json({ url: session.url });
-  } catch (err) {
+  } catch (err: any) {
     console.error("[STRIPE CHECKOUT ERROR]", err);
-    return NextResponse.json({ error: "Stripe checkout failed" }, { status: 500 });
+
+    // Palauta myös virheteksti clientille debuggausta varten
+    return NextResponse.json(
+      {
+        error: "Stripe checkout failed",
+        message: err?.message || "Unknown Stripe error",
+        type: err?.type || null,
+        code: err?.code || null,
+      },
+      { status: 500 }
+    );
   }
 }
