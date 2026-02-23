@@ -28,7 +28,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // Käytä samaa hostia mistä pyyntö tuli (www / apex / preview)
+    const taxRateId = process.env.STRIPE_TAX_RATE_FI;
+    if (!taxRateId) {
+      return NextResponse.json(
+        { error: "Missing STRIPE_TAX_RATE_FI env" },
+        { status: 500 }
+      );
+    }
+
+    // Käytä samaa hostia mistä pyyntö tuli (fixaa prod/preview/domain-ongelmia)
     const origin = new URL(req.url).origin;
 
     const session = await stripe.checkout.sessions.create({
@@ -39,35 +47,26 @@ export async function POST(req: Request) {
         {
           price: process.env.STRIPE_PRICE_ID!,
           quantity: 1,
+          tax_rates: [taxRateId], // ✅ pakotettu FI ALV checkoutiin
         },
       ],
 
-      // ✅ Tämä on pakollinen API-checkoutissa jos haluat verot Stripe Taxilla
-      automatic_tax: { enabled: true },
+      subscription_data: {
+        default_tax_rates: [taxRateId], // ✅ sama ALV myös uusille laskuille jatkossa
+      },
 
-      // ✅ Checkout kerää osoitteen verolaskentaa varten
       billing_address_collection: "required",
-
-      // ✅ (valinnainen) yritysasiakkaille VAT ID -kenttä
       tax_id_collection: { enabled: true },
 
-      // ✅ Paluu samaan domainiin (ei preview-redirect-bugia)
       success_url: `${origin}/dashboard/settings?stripe=success`,
       cancel_url: `${origin}/dashboard/settings?stripe=canceled`,
     });
 
     return NextResponse.json({ url: session.url });
-  } catch (err: any) {
+  } catch (err) {
     console.error("[STRIPE CHECKOUT ERROR]", err);
-
-    // Palauta myös virheteksti clientille debuggausta varten
     return NextResponse.json(
-      {
-        error: "Stripe checkout failed",
-        message: err?.message || "Unknown Stripe error",
-        type: err?.type || null,
-        code: err?.code || null,
-      },
+      { error: "Stripe checkout failed" },
       { status: 500 }
     );
   }
