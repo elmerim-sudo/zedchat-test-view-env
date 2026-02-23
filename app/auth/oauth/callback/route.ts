@@ -203,6 +203,10 @@ export async function GET(req: Request) {
         maxAge: 60 * 60 * 24 * 7,
       }
     );
+console.log("[OAUTH CALLBACK] email:", email);
+console.log("[OAUTH CALLBACK] organizationId:", organizationId);
+console.log("[OAUTH CALLBACK] safeRedirect:", safeRedirect);
+console.log("[OAUTH CALLBACK] setting user_session cookie");
 
     return res;
   } catch (e: any) {

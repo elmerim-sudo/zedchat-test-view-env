@@ -25,6 +25,11 @@ export async function middleware(request: NextRequest) {
 
   const sessionCookie = request.cookies.get("user_session")?.value;
 
+  // ✅ DEBUG LOGIT (funktion SISÄÄN)
+  console.log("[MIDDLEWARE] path:", pathname);
+  console.log("[MIDDLEWARE] has user_session:", !!sessionCookie);
+  console.log("[MIDDLEWARE] user_session raw:", sessionCookie);
+
   let isAuthenticated = false;
 
   if (sessionCookie) {
@@ -38,6 +43,9 @@ export async function middleware(request: NextRequest) {
       ) {
         isAuthenticated = true;
       }
+
+      console.log("[MIDDLEWARE] parsed session:", session);
+      console.log("[MIDDLEWARE] isAuthenticated:", isAuthenticated);
     } catch {
       console.error("[MIDDLEWARE] Invalid session cookie");
     }
@@ -49,13 +57,8 @@ export async function middleware(request: NextRequest) {
 
   const userAgent = request.headers.get("user-agent");
 
-  if (
-    pathname.startsWith("/dashboard") &&
-    isMobile(userAgent)
-  ) {
-    return NextResponse.redirect(
-      new URL("/mobile-not-supported", request.url)
-    );
+  if (pathname.startsWith("/dashboard") && isMobile(userAgent)) {
+    return NextResponse.redirect(new URL("/mobile-not-supported", request.url));
   }
 
   /* ==========================================
@@ -82,9 +85,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/",
-    "/login",
-    "/dashboard/:path*",
-  ],
+  matcher: ["/", "/login", "/dashboard/:path*"],
 };

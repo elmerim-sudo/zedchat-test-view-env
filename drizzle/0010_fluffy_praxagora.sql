@@ -1,4 +1,4 @@
-ALTER TABLE "chatBotMetadata" ALTER COLUMN "welcome_message" SET DEFAULT 'Hi there, How can I help you today?';--> statement-breakpoint
+ALTER TABLE "chatBotMetadata" ALTER COLUMN "welcome_message" SET DEFAULT 'Hei, miten voin auttaa?';--> statement-breakpoint
 ALTER TABLE "chatBotMetadata" ALTER COLUMN "created_at" SET DATA TYPE text;--> statement-breakpoint
 ALTER TABLE "chatBotMetadata" ALTER COLUMN "created_at" SET DEFAULT now();--> statement-breakpoint
 ALTER TABLE "chatBotMetadata" ALTER COLUMN "created_at" DROP NOT NULL;--> statement-breakpoint
