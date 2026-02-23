@@ -5,9 +5,12 @@ import { user } from "@/db/schema";
 import { isAuthorized } from "@/lib/isAuthorized";
 import { eq } from "drizzle-orm";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
-export async function POST() {
+export async function POST(req: Request) {
   const currentUser = await isAuthorized();
 
   if (!currentUser) {
@@ -27,13 +30,12 @@ export async function POST() {
     );
   }
 
-  // ✅ Pakota oikea prod-domain fallbackiksi
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || "https://zedchat.app";
+  // ✅ OIKEA HARDFIX: käytä samaa hostia mistä pyyntö tuli
+  const origin = new URL(req.url).origin;
 
   const portalSession = await stripe.billingPortal.sessions.create({
     customer: existingUser.stripe_customer_id,
-    return_url: `${appUrl}/dashboard/settings`,
+    return_url: `${origin}/dashboard/settings`,
   });
 
   return NextResponse.json({ url: portalSession.url });
