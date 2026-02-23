@@ -28,16 +28,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
+    const origin = new URL(req.url).origin;
+
+    const priceId = process.env.STRIPE_PRICE_ID;
     const taxRateId = process.env.STRIPE_TAX_RATE_FI;
+
+    if (!priceId) {
+      return NextResponse.json({ error: "Missing STRIPE_PRICE_ID" }, { status: 500 });
+    }
+
     if (!taxRateId) {
+      return NextResponse.json({ error: "Missing STRIPE_TAX_RATE_FI" }, { status: 500 });
+    }
+
+    // ✅ Optional: tarkista että tax rate löytyy (antaa heti selkeän virheen jos väärä/live-test mismatch)
+    try {
+      await stripe.taxRates.retrieve(taxRateId);
+    } catch (e: any) {
+      console.error("[STRIPE TAX RATE ERROR]", e);
       return NextResponse.json(
-        { error: "Missing STRIPE_TAX_RATE_FI env" },
+        {
+          error: "Invalid STRIPE_TAX_RATE_FI",
+          message: e?.message || "Tax rate retrieve failed",
+          taxRateId,
+        },
         { status: 500 }
       );
     }
-
-    // Käytä samaa hostia mistä pyyntö tuli (fixaa prod/preview/domain-ongelmia)
-    const origin = new URL(req.url).origin;
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -45,14 +62,14 @@ export async function POST(req: Request) {
 
       line_items: [
         {
-          price: process.env.STRIPE_PRICE_ID!,
+          price: priceId,
           quantity: 1,
-          tax_rates: [taxRateId], // ✅ pakotettu FI ALV checkoutiin
+          tax_rates: [taxRateId], // ✅ pakotettu FI ALV
         },
       ],
 
       subscription_data: {
-        default_tax_rates: [taxRateId], // ✅ sama ALV myös uusille laskuille jatkossa
+        default_tax_rates: [taxRateId], // ✅ myös jatkolaskuille
       },
 
       billing_address_collection: "required",
@@ -63,10 +80,14 @@ export async function POST(req: Request) {
     });
 
     return NextResponse.json({ url: session.url });
-  } catch (err) {
-    console.error("[STRIPE CHECKOUT ERROR]", err);
+  } catch (err: any) {
+    console.error("[STRIPE CHECKOUT ERROR RAW]", err);
+    console.error("[STRIPE CHECKOUT ERROR MESSAGE]", err?.message);
     return NextResponse.json(
-      { error: "Stripe checkout failed" },
+      {
+        error: "Stripe checkout failed",
+        message: err?.message || "Unknown error",
+      },
       { status: 500 }
     );
   }
