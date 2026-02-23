@@ -27,9 +27,13 @@ export async function POST() {
     );
   }
 
+  // ✅ Pakota oikea prod-domain fallbackiksi
+  const appUrl =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || "https://zedchat.app";
+
   const portalSession = await stripe.billingPortal.sessions.create({
     customer: existingUser.stripe_customer_id,
-    return_url: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/settings`,
+    return_url: `${appUrl}/dashboard/settings`,
   });
 
   return NextResponse.json({ url: portalSession.url });
