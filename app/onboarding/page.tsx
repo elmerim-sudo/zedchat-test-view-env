@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-export default function OnboardingPage() {
+function OnboardingContent() {
   const sp = useSearchParams();
   const email = sp.get("email") || "";
   const [status, setStatus] = useState("");
@@ -60,7 +60,17 @@ export default function OnboardingPage() {
         Jatka dashboardiin
       </button>
 
-      {status && <p style={{ marginTop: 14, color: "#6b7280", fontSize: 13 }}>{status}</p>}
+      {status && (
+        <p style={{ marginTop: 14, color: "#6b7280", fontSize: 13 }}>{status}</p>
+      )}
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense fallback={<div style={{ color: "white", padding: 24 }}>Ladataan...</div>}>
+      <OnboardingContent />
+    </Suspense>
   );
 }
