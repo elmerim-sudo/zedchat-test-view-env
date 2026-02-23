@@ -20,10 +20,12 @@ function makeOrganizationId() {
 
 function makeDisplayNameFromEmail(email: string) {
   const local = email.split("@")[0] || "Käyttäjä";
-  return local
-    .replace(/[._-]+/g, " ")
-    .trim()
-    .slice(0, 60) || "Käyttäjä";
+  return (
+    local
+      .replace(/[._-]+/g, " ")
+      .trim()
+      .slice(0, 60) || "Käyttäjä"
+  );
 }
 
 export async function POST(req: Request) {
@@ -177,7 +179,7 @@ export async function POST(req: Request) {
       {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        sameSite: "lax", // ✅ MUUTETTU (oli strict)
         path: "/",
         maxAge: 60 * 60 * 24 * 7,
       }
@@ -188,7 +190,7 @@ export async function POST(req: Request) {
       res.cookies.set("accessToken", String(accessToken), {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        sameSite: "lax", // ✅ MUUTETTU
         path: "/",
         maxAge:
           typeof expiresIn === "number" ? Math.max(60, expiresIn - 60) : 60 * 15,
@@ -199,7 +201,7 @@ export async function POST(req: Request) {
       res.cookies.set("refreshToken", String(refreshToken), {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        sameSite: "lax", // ✅ MUUTETTU
         path: "/auth/refresh",
         maxAge: 60 * 60 * 24 * 30,
       });
@@ -209,7 +211,7 @@ export async function POST(req: Request) {
       res.cookies.set("idToken", String(idToken), {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        sameSite: "lax", // ✅ MUUTETTU
         path: "/",
         maxAge: 60 * 60 * 24,
       });
