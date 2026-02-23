@@ -30,8 +30,6 @@ export async function POST() {
   const portalSession = await stripe.billingPortal.sessions.create({
     customer: existingUser.stripe_customer_id,
     return_url: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/settings`,
-    // vaihtoehtona täysin varma:
-    // return_url: "https://zedchat.app/dashboard/settings",
   });
 
   return NextResponse.json({ url: portalSession.url });

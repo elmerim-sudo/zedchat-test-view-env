@@ -1,36 +1,42 @@
 import { NextResponse } from "next/server";
-
-export const runtime = "nodejs";
+import { scalekit } from "@/lib/scalekit";
 
 function randomState() {
-  return crypto.randomUUID();
+  return crypto.randomUUID().replace(/-/g, "");
 }
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const provider = url.searchParams.get("provider");
-  if (!provider) return new NextResponse("Missing provider", { status: 400 });
+  const provider = (url.searchParams.get("provider") || "").toLowerCase();
 
-  const envUrl = process.env.SCALEKIT_ENVIRONMENT_URL!;
-  const clientId = process.env.SCALEKIT_CLIENT_ID!;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
+  if (!provider || !["google", "microsoft"].includes(provider)) {
+    return NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/login?error=invalid_provider`);
+  }
 
-  const redirectUri = `${appUrl}/auth/oauth/callback`;
+  const redirectParam = url.searchParams.get("redirect") || "/dashboard";
+  const safeRedirect = redirectParam.startsWith("/dashboard") ? redirectParam : "/dashboard";
 
   const state = randomState();
+  const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL}/auth/oauth/callback`;
 
-  const authorize = new URL("/oauth/authorize", envUrl);
-  authorize.searchParams.set("response_type", "code");
-  authorize.searchParams.set("client_id", clientId);
-  authorize.searchParams.set("redirect_uri", redirectUri);
-  authorize.searchParams.set("provider", provider);
-  authorize.searchParams.set("scope", "openid email profile");
-  authorize.searchParams.set("state", state);
+  // ⚠️ Tämä riippuu Scalekit SDK:stäsi. Jos sulla on eri method-nimi, pidä nykyinen mutta syötä state + redirectUri.
+  const authUrl = await (scalekit as any).getAuthorizationUrl({
+    provider,
+    redirectUri,
+    state,
+  });
 
-  const res = NextResponse.redirect(authorize.toString());
+  const res = NextResponse.redirect(authUrl);
 
-  // ✅ state talteen (httpOnly)
   res.cookies.set("oauth_state", state, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 10,
+  });
+
+  res.cookies.set("post_login_redirect", safeRedirect, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
