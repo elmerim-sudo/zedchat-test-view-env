@@ -30,18 +30,15 @@ export async function POST(req: Request) {
 
     const origin = new URL(req.url).origin;
 
-    const priceId = process.env.STRIPE_PRICE_ID;
     const taxRateId = process.env.STRIPE_TAX_RATE_FI;
-
-    if (!priceId) {
-      return NextResponse.json({ error: "Missing STRIPE_PRICE_ID" }, { status: 500 });
-    }
-
     if (!taxRateId) {
-      return NextResponse.json({ error: "Missing STRIPE_TAX_RATE_FI" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Missing STRIPE_TAX_RATE_FI env var" },
+        { status: 500 }
+      );
     }
 
-    // ✅ Optional: tarkista että tax rate löytyy (antaa heti selkeän virheen jos väärä/live-test mismatch)
+    // Debug: varmista että tax rate löytyy (ja on oikeassa modessa test/live)
     try {
       await stripe.taxRates.retrieve(taxRateId);
     } catch (e: any) {
@@ -49,7 +46,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: "Invalid STRIPE_TAX_RATE_FI",
-          message: e?.message || "Tax rate retrieve failed",
+          message: e?.message || "Tax rate not found",
           taxRateId,
         },
         { status: 500 }
@@ -60,20 +57,22 @@ export async function POST(req: Request) {
       mode: "subscription",
       customer_email: existingUser.email,
 
+      billing_address_collection: "required",
+      tax_id_collection: { enabled: true },
+
+      // ✅ Pakota ALV aina hinnan päälle
       line_items: [
         {
-          price: priceId,
+          price: process.env.STRIPE_PRICE_ID!,
           quantity: 1,
-          tax_rates: [taxRateId], // ✅ pakotettu FI ALV
+          tax_rates: [taxRateId],
         },
       ],
 
+      // ✅ Sama verokanta myös jatkolaskuille
       subscription_data: {
-        default_tax_rates: [taxRateId], // ✅ myös jatkolaskuille
+        default_tax_rates: [taxRateId],
       },
-
-      billing_address_collection: "required",
-      tax_id_collection: { enabled: true },
 
       success_url: `${origin}/dashboard/settings?stripe=success`,
       cancel_url: `${origin}/dashboard/settings?stripe=canceled`,
@@ -81,12 +80,13 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ url: session.url });
   } catch (err: any) {
-    console.error("[STRIPE CHECKOUT ERROR RAW]", err);
-    console.error("[STRIPE CHECKOUT ERROR MESSAGE]", err?.message);
+    console.error("[STRIPE CHECKOUT ERROR]", err);
     return NextResponse.json(
       {
         error: "Stripe checkout failed",
         message: err?.message || "Unknown error",
+        type: err?.type || null,
+        code: err?.code || null,
       },
       { status: 500 }
     );
