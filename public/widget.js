@@ -27,8 +27,9 @@
         var iframe = document.createElement("iframe");
         iframe.src = baseUrl + "/embed?token=" + encodeURIComponent(data.token);
         iframe.setAttribute("title", "ZedChat Support");
+        iframe.setAttribute("scrolling", "no");
 
-        // BASE (tärkeä: ettei mikään host CSS rajoita)
+        // Base reset
         iframe.style.position = "fixed";
         iframe.style.border = "0";
         iframe.style.margin = "0";
@@ -39,28 +40,40 @@
         iframe.style.maxWidth = "none";
         iframe.style.maxHeight = "none";
         iframe.style.overflow = "hidden";
-        iframe.style.transition = "all 0.3s ease";
+        iframe.style.transition = "all 0.25s ease";
+        iframe.style.transform = "translateZ(0)"; // iOS repaint stability
+        iframe.style.webkitTransform = "translateZ(0)";
 
         document.body.appendChild(iframe);
 
-        var isMobileHost = function () {
-          return window.matchMedia("(max-width: 639px)").matches;
-        };
+        var currentState = "closed";
 
-        var applyClosed = function () {
+        function isMobileHost() {
+          return window.matchMedia("(max-width: 639px)").matches;
+        }
+
+        function getVV() {
+          return window.visualViewport || null;
+        }
+
+        function applyClosed() {
+          currentState = "closed";
+
           iframe.style.inset = "";
           iframe.style.top = "";
           iframe.style.left = "";
-          iframe.style.right = "20px";
-          iframe.style.bottom = "20px";
+          iframe.style.right = "16px";
+          iframe.style.bottom = "16px";
 
           iframe.style.width = "60px";
           iframe.style.height = "60px";
           iframe.style.borderRadius = "30px";
           iframe.style.boxShadow = "0 24px 70px rgba(0,0,0,0.22)";
-        };
+        }
 
-        var applyOpenDesktop = function () {
+        function applyOpenDesktop() {
+          currentState = "open";
+
           iframe.style.inset = "";
           iframe.style.top = "";
           iframe.style.left = "";
@@ -71,32 +84,46 @@
           iframe.style.height = "520px";
           iframe.style.borderRadius = "12px";
           iframe.style.boxShadow = "0 24px 70px rgba(0,0,0,0.22)";
-        };
+        }
 
-        var applyOpenMobileFullscreen = function () {
-          iframe.style.right = "";
-          iframe.style.bottom = "";
-          iframe.style.top = "0";
-          iframe.style.left = "0";
-          iframe.style.inset = "0";
+        function applyOpenMobileFullscreen() {
+          currentState = "open";
 
-          iframe.style.width = "100vw";
-          iframe.style.height = "100vh";
-          iframe.style.height = "100dvh";
-          iframe.style.borderRadius = "0px";
+          var vv = getVV();
+
+          // Käytetään visualViewportia jos saatavilla (iPhone keyboard)
+          var width = vv ? Math.round(vv.width) : window.innerWidth;
+          var height = vv ? Math.round(vv.height) : window.innerHeight;
+          var offsetTop = vv ? Math.round(vv.offsetTop) : 0;
+          var offsetLeft = vv ? Math.round(vv.offsetLeft) : 0;
+
+          iframe.style.inset = "auto";
+          iframe.style.top = offsetTop + "px";
+          iframe.style.left = offsetLeft + "px";
+          iframe.style.right = "auto";
+          iframe.style.bottom = "auto";
+
+          // Tärkeää: EI 100vw iPhonella -> käytä px visualViewportista
+          iframe.style.width = width + "px";
+          iframe.style.height = height + "px";
+
+          iframe.style.borderRadius = "0";
           iframe.style.boxShadow = "none";
-        };
+        }
 
-        // initial
+        function reapplyLayout() {
+          if (currentState !== "open") return;
+          if (isMobileHost()) applyOpenMobileFullscreen();
+          else applyOpenDesktop();
+        }
+
+        // Initial state
         applyClosed();
 
+        // Kuuntele iframe -> host resize viestit
         window.addEventListener("message", function (event) {
           var msg = event.data;
           if (!msg || msg.type !== "resize") return;
-
-          // 🔥 TÄRKEIN KOHTA:
-          // ÄLÄ aseta width/height msg:stä open-tilassa.
-          // Päätä OPEN/CLOSED ja overridea host viewportin mukaan.
 
           var state =
             msg.state === "open" || msg.state === "closed"
@@ -110,10 +137,21 @@
             return;
           }
 
-          // OPEN:
           if (isMobileHost()) applyOpenMobileFullscreen();
           else applyOpenDesktop();
         });
+
+        // Reagoi viewport-muutoksiin (keyboard / rotate)
+        window.addEventListener("resize", reapplyLayout);
+        window.addEventListener("orientationchange", function () {
+          setTimeout(reapplyLayout, 50);
+          setTimeout(reapplyLayout, 250);
+        });
+
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", reapplyLayout);
+          window.visualViewport.addEventListener("scroll", reapplyLayout);
+        }
       })
       .catch(function (err) {
         console.error("[ZedChat] Failed to load widget:", err);

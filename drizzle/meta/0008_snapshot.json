@@ -33,7 +33,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false,
-          "default": "'Hi there, How can I help you today?'"
+          "default": "'Hei, miten voin auttaa?'"
         },
         "created_at": {
           "name": "created_at",

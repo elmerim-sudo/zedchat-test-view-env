@@ -1,19 +1,16 @@
 "use client";
 
 /* ======================================================
-   ZedChat Embed — LIGHT / MODERN UI
+   ZedChat Embed — LIGHT / MODERN UI (MOBILE WIDTH LOCK FIX)
    - Desktop fixed (380×520 / r12) by parent
    - Mobile fullscreen decided by PARENT (host viewport)
-   - No resize listeners
-   - postMessage only on mount + toggleOpen
+   - Prevent horizontal zoom/scroll on iPhone keyboard open
 ====================================================== */
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { AlertCircle, ChevronDown, MessageCircle, Send } from "lucide-react";
-import Image from "next/image"; // kept
-import Link from "next/link"; // kept
 import { useSearchParams } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -83,10 +80,6 @@ const EmbedPage = () => {
 
   /* ======================================================
      RESIZE — SAFE PATTERN
-     - postMessage only:
-       1) mount (initial closed)
-       2) toggleOpen (open/close)
-     - DO NOT use matchMedia in iframe to detect device
   ====================================================== */
 
   const postResize = ({ width, height, borderRadius, state }: ResizePayload) => {
@@ -95,8 +88,27 @@ const EmbedPage = () => {
   };
 
   useEffect(() => {
+    // ✅ Iframe document hardening (important on iOS)
     document.body.style.backgroundColor = "transparent";
     document.documentElement.style.backgroundColor = "transparent";
+    document.documentElement.style.overflowX = "hidden";
+    document.body.style.overflowX = "hidden";
+    document.body.style.margin = "0";
+    document.body.style.padding = "0";
+    document.body.style.width = "100%";
+    document.documentElement.style.width = "100%";
+
+    // ✅ Ensure viewport meta exists and is strict enough
+    let viewport = document.querySelector('meta[name="viewport"]');
+    if (!viewport) {
+      viewport = document.createElement("meta");
+      viewport.setAttribute("name", "viewport");
+      document.head.appendChild(viewport);
+    }
+    viewport.setAttribute(
+      "content",
+      "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+    );
 
     postResize({
       width: "60px",
@@ -112,7 +124,6 @@ const EmbedPage = () => {
     setIsOpen(newState);
 
     if (newState) {
-      // Always request desktop open size; parent will override to fullscreen on mobile.
       postResize({
         width: "380px",
         height: "520px",
@@ -130,7 +141,7 @@ const EmbedPage = () => {
   };
 
   /* ======================================================
-     FETCH CONFIG — UNCHANGED
+     FETCH CONFIG
   ====================================================== */
 
   useEffect(() => {
@@ -166,20 +177,20 @@ const EmbedPage = () => {
     };
 
     fetchConfig();
-  }, []);
+  }, [token]);
 
   /* ======================================================
-     SCROLL — UNCHANGED
+     SCROLL
   ====================================================== */
 
   useEffect(() => {
     if (scrollViewportRef.current) {
-      scrollViewportRef.current.scrollIntoView({ behavior: "smooth" });
+      scrollViewportRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages, isTyping, isOpen]);
 
   /* ======================================================
-     SEND — UNCHANGED
+     SEND
   ====================================================== */
 
   const handleSend = async () => {
@@ -225,7 +236,7 @@ const EmbedPage = () => {
   };
 
   /* ======================================================
-     SECTIONS — UNCHANGED
+     SECTIONS
   ====================================================== */
 
   const handleSectionClick = (sectionName: string) => {
@@ -247,7 +258,7 @@ const EmbedPage = () => {
   };
 
   /* ======================================================
-     KEYDOWN — UNCHANGED
+     KEYDOWN
   ====================================================== */
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -300,7 +311,6 @@ const EmbedPage = () => {
         height: ONLINE_DOT_SIZE,
         backgroundColor: ONLINE_DOT_COLOR,
         borderRadius: "9999px",
-        transform: "translate(0, 0)",
       }}
     />
   );
@@ -325,57 +335,72 @@ const EmbedPage = () => {
   return (
     <div
       className={cn(
-        "flex flex-col overflow-hidden w-full h-[100dvh]",
+        "flex flex-col w-full h-[100dvh] max-w-full overflow-hidden",
         LIGHT_BG,
         "border",
         LIGHT_BORDER,
-        "shadow-2xl",
-        "rounded-none"
+        "shadow-2xl rounded-none"
       )}
+      style={{
+        width: "100%",
+        maxWidth: "100%",
+        overflowX: "hidden",
+        touchAction: "pan-y",
+      }}
     >
+      {/* HEADER */}
       <div
         className={cn(
-          "h-14 flex items-center justify-between px-4 shrink-0 z-20",
-          "bg-white/90 backdrop-blur",
-          "border-b",
+          "h-14 min-h-14 flex items-center justify-between px-4 shrink-0 z-20",
+          "bg-white/90 backdrop-blur border-b",
           LIGHT_BORDER
         )}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <Avatar size={34} withDot />
-          <div className="leading-tight">
-            <h1 className={cn("text-sm font-semibold", TEXT_MAIN)}>Asiakaspalvelu</h1>
+          <div className="leading-tight min-w-0">
+            <h1 className={cn("text-sm font-semibold truncate", TEXT_MAIN)}>Asiakaspalvelu</h1>
             <span className="text-[11px] font-medium text-emerald-600">Puhut tekoälyn kanssa</span>
           </div>
         </div>
 
         <button
           onClick={toggleOpen}
-          className={cn("p-2 rounded-lg transition-colors", "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100")}
+          className={cn("p-2 rounded-lg transition-colors shrink-0", "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100")}
           aria-label="Pienennä chat"
         >
           <ChevronDown className="w-5 h-5" />
         </button>
       </div>
 
+      {/* MESSAGES */}
       <div
-        className={cn("flex-1 min-h-0 overflow-y-auto overscroll-contain", "px-4 py-4", LIGHT_SUBTLE)}
-        style={{ WebkitOverflowScrolling: "touch" }}
+        className={cn("flex-1 min-h-0 overflow-y-auto px-4 py-4", LIGHT_SUBTLE)}
+        style={{
+          WebkitOverflowScrolling: "touch",
+          overflowX: "hidden",
+          overscrollBehavior: "contain",
+        }}
       >
-        <div className="space-y-5 pb-4">
+        <div className="space-y-5 pb-4 max-w-full overflow-x-hidden">
           {messages.map((msg, i) => (
-            <div key={i} className={cn("flex w-full", msg.role === "user" ? "justify-end" : "justify-start")}>
-              <div className={cn("flex gap-3 max-w-[85%]", msg.role === "user" ? "flex-row-reverse" : "flex-row")}>
+            <div key={i} className={cn("flex w-full max-w-full", msg.role === "user" ? "justify-end" : "justify-start")}>
+              <div
+                className={cn(
+                  "flex gap-3 w-auto max-w-[92%]",
+                  msg.role === "user" ? "flex-row-reverse" : "flex-row"
+                )}
+              >
                 {msg.role !== "user" && (
-                  <div className="pt-[2px]">
+                  <div className="pt-[2px] shrink-0">
                     <Avatar size={36} withDot />
                   </div>
                 )}
 
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0 max-w-full">
                   <div
                     className={cn(
-                      "px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm",
+                      "px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm break-words whitespace-pre-wrap",
                       msg.role === "user"
                         ? "bg-zinc-900 text-white rounded-tr-sm"
                         : "bg-white text-zinc-900 border border-zinc-200 rounded-tl-sm"
@@ -385,13 +410,15 @@ const EmbedPage = () => {
                         msg.role === "user"
                           ? "0 10px 26px rgba(0,0,0,0.12)"
                           : "0 10px 22px rgba(0,0,0,0.06)",
+                      wordBreak: "break-word",
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {msg.content}
                   </div>
 
                   {msg.isWelcome && sections.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="flex flex-wrap gap-2 pt-1 max-w-full">
                       {sections.map((section) => (
                         <button
                           key={section.id}
@@ -399,8 +426,7 @@ const EmbedPage = () => {
                           className={cn(
                             "px-3 py-1.5 rounded-full text-xs font-medium transition-all",
                             "border border-zinc-200 bg-white hover:bg-zinc-100",
-                            "text-zinc-700 shadow-sm hover:shadow",
-                            "active:scale-[0.98]"
+                            "text-zinc-700 shadow-sm hover:shadow active:scale-[0.98]"
                           )}
                         >
                           {section.name}
@@ -415,8 +441,8 @@ const EmbedPage = () => {
 
           {isTyping && (
             <div className="flex w-full justify-start">
-              <div className="flex max-w-[85%] gap-3 flex-row">
-                <div className="pt-[2px]">
+              <div className="flex max-w-[92%] gap-3 flex-row">
+                <div className="pt-[2px] shrink-0">
                   <Avatar size={36} withDot />
                 </div>
 
@@ -433,10 +459,21 @@ const EmbedPage = () => {
         </div>
       </div>
 
-      <div className={cn("shrink-0 z-20", "px-4 pb-4 pt-3", LIGHT_SURFACE)}>
-        <div className="relative">
+      {/* INPUT */}
+      <div
+        className={cn("shrink-0 z-20 px-4 pt-3 bg-white")}
+        style={{
+          paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
+          borderTop: "1px solid rgba(228,228,231,1)",
+          maxWidth: "100%",
+          overflowX: "hidden",
+        }}
+      >
+        <div className="relative w-full max-w-full">
           <div
-            className={cn("relative rounded-2xl border border-zinc-200 bg-white shadow-sm", "transition-all")}
+            className={cn(
+              "relative rounded-2xl border border-zinc-200 bg-white shadow-sm transition-all w-full max-w-full"
+            )}
             style={{
               boxShadow: input.trim()
                 ? `0 0 0 2px ${primaryColor}22, 0 18px 40px rgba(0,0,0,0.08)`
@@ -450,13 +487,18 @@ const EmbedPage = () => {
               disabled={!activeSection}
               placeholder={activeSection ? "Kirjoita viestisi..." : "Valitse ensin aihe..."}
               className={cn(
-                "min-h-[48px] max-h-[140px] w-full",
+                "min-h-[52px] max-h-[140px] w-full max-w-full",
                 "px-4 pt-3 pb-2 pr-14",
-                "text-sm text-zinc-900 placeholder:text-zinc-400",
+                "text-zinc-900 placeholder:text-zinc-400",
                 "bg-transparent border-0 rounded-2xl resize-none",
                 "focus-visible:ring-0 focus-visible:ring-offset-0",
                 "disabled:opacity-50 disabled:cursor-not-allowed"
               )}
+              style={{
+                fontSize: "16px", // ✅ iOS safari zoom fix
+                lineHeight: "1.35",
+                overflowX: "hidden",
+              }}
             />
 
             <Button
