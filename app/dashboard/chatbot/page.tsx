@@ -51,13 +51,13 @@ const ChatbotPage = () => {
         if (metaData) {
           setPrimaryColor(metaData.color || "#4f46e5");
           setWelcomeMessage(
-            metaData.welcome_message || "Hi! How can I help you?"
+            metaData.welcome_message || "Hei! Miten voin auttaa?"
           );
           setMessages([
             {
               role: "assistant",
               content:
-                metaData.welcome_message || "Hi! How can I help you?",
+                metaData.welcome_message || "Hei! Miten voin auttaa?",
               isWelcome: true,
               section: null,
             },
@@ -182,7 +182,7 @@ const ChatbotPage = () => {
   const hasChanges = metadata
     ? primaryColor !== (metadata.color || "#4f46e5") ||
       welcomeMessage !==
-        (metadata.welcome_message || "Hi! How can I help you?")
+        (metadata.welcome_message || "Hei! Miten voin auttaa?")
     : false;
 
   if (loading || isLoadingPlan) {
