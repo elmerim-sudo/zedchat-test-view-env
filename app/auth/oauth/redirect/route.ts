@@ -1,69 +1,42 @@
 import { NextResponse } from "next/server";
-import { scalekit } from "@/lib/scalekit";
+
+export const runtime = "nodejs";
 
 function randomState() {
-  return crypto.randomUUID().replace(/-/g, "");
+  return crypto.randomUUID();
 }
 
 export async function GET(req: Request) {
-  try {
-    const url = new URL(req.url);
-    const provider = (url.searchParams.get("provider") || "").toLowerCase();
+  const url = new URL(req.url);
+  const provider = url.searchParams.get("provider");
+  if (!provider) return new NextResponse("Missing provider", { status: 400 });
 
-    if (!provider || !["google", "microsoft"].includes(provider)) {
-      return NextResponse.redirect(
-        `${process.env.NEXT_PUBLIC_APP_URL}/login?error=invalid_provider`
-      );
-    }
+  const envUrl = process.env.SCALEKIT_ENVIRONMENT_URL!;
+  const clientId = process.env.SCALEKIT_CLIENT_ID!;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
 
-    const redirectParam = url.searchParams.get("redirect") || "/dashboard";
-    const safeRedirect = redirectParam.startsWith("/dashboard")
-      ? redirectParam
-      : "/dashboard";
+  const redirectUri = `${appUrl}/auth/oauth/callback`;
 
-    const state = randomState();
+  const state = randomState();
 
-    // ✅ Tämän pitää täsmätä callback-routeen 100 %
-    const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL}/auth/oauth/callback`;
+  const authorize = new URL("/oauth/authorize", envUrl);
+  authorize.searchParams.set("response_type", "code");
+  authorize.searchParams.set("client_id", clientId);
+  authorize.searchParams.set("redirect_uri", redirectUri);
+  authorize.searchParams.set("provider", provider);
+  authorize.searchParams.set("scope", "openid email profile");
+  authorize.searchParams.set("state", state);
 
-    // ✅ Jos haluat ohjata suoraan tiettyyn yhteyteen, käytä connectionId:tä
-    // (Scalekit dashboardista connection ID)
-    const googleConnectionId = process.env.SCALEKIT_GOOGLE_CONNECTION_ID;
-    const microsoftConnectionId = process.env.SCALEKIT_MICROSOFT_CONNECTION_ID;
+  const res = NextResponse.redirect(authorize.toString());
 
-    const connectionId =
-      provider === "google" ? googleConnectionId : microsoftConnectionId;
+  // ✅ state talteen (httpOnly)
+  res.cookies.set("oauth_state", state, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 10,
+  });
 
-    // ✅ OIKEA kutsu: getAuthorizationUrl(redirectUri, options)
-    const authUrl = await (scalekit as any).getAuthorizationUrl(redirectUri, {
-      state,
-      scopes: ["openid", "profile", "email", "offline_access"],
-      ...(connectionId ? { connectionId } : {}),
-    });
-
-    const res = NextResponse.redirect(authUrl);
-
-    res.cookies.set("oauth_state", state, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 10,
-    });
-
-    res.cookies.set("post_login_redirect", safeRedirect, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 10,
-    });
-
-    return res;
-  } catch (err) {
-    console.error("[OAUTH REDIRECT ERROR]", err);
-    return NextResponse.redirect(
-      `${process.env.NEXT_PUBLIC_APP_URL}/login?error=oauth_redirect_failed`
-    );
-  }
+  return res;
 }
