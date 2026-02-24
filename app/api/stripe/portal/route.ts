@@ -10,44 +10,42 @@ export const dynamic = "force-dynamic";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
-export async function POST(req: Request) {
+function getCanonicalAppUrl() {
+  const raw = process.env.NEXT_PUBLIC_APP_URL || "https://zedchat.app";
+  return raw.replace(/\/$/, "");
+}
+
+export async function POST() {
   try {
     const currentUser = await isAuthorized();
 
-    if (!currentUser?.email) {
+    if (!currentUser) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const [existingUser] = await db
       .select()
       .from(user)
-      .where(eq(user.email, currentUser.email))
+      .where(eq(user.email, currentUser.email!))
       .limit(1);
 
-    if (!existingUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    if (!existingUser.stripe_customer_id) {
+    if (!existingUser?.stripe_customer_id) {
       return NextResponse.json(
-        { error: "No active subscription found (missing stripe_customer_id)" },
+        { error: "No active subscription found" },
         { status: 400 }
       );
     }
 
-    const origin = new URL(req.url).origin;
+    const appUrl = getCanonicalAppUrl();
 
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: existingUser.stripe_customer_id,
-      return_url: `${origin}/dashboard/settings`,
+      return_url: `${appUrl}/dashboard/settings`,
     });
 
     return NextResponse.json({ url: portalSession.url });
   } catch (err: any) {
     console.error("[STRIPE PORTAL ERROR]", err?.message || err);
-    return NextResponse.json(
-      { error: err?.message || "Stripe portal failed" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Stripe portal failed" }, { status: 500 });
   }
 }

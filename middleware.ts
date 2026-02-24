@@ -1,19 +1,24 @@
-// middleware.ts
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 function isMobile(userAgent: string | null) {
   if (!userAgent) return false;
+  return /Android|iPhone|iPad|iPod|Opera Mini|IEMobile|WPDesktop/i.test(userAgent);
+}
 
-  return /Android|iPhone|iPad|iPod|Opera Mini|IEMobile|WPDesktop/i.test(
-    userAgent
-  );
+function getCanonicalHost() {
+  try {
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://zedchat.app").replace(/\/$/, "");
+    return new URL(appUrl).host;
+  } catch {
+    return "zedchat.app";
+  }
 }
 
 export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
 
-  // 🔥 ÄLÄ IKINÄ SUORITA MIDDLEWAREA NÄILLE
+  // Skip näille
   if (
     pathname.startsWith("/api") ||
     pathname.startsWith("/_next") ||
@@ -23,12 +28,18 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const sessionCookie = request.cookies.get("user_session")?.value;
+  // ✅ Canonical host redirect (tärkeä cookieille)
+  const canonicalHost = getCanonicalHost();
+  const currentHost = request.headers.get("host") || "";
 
-  // ✅ DEBUG LOGIT (funktion SISÄÄN)
-  console.log("[MIDDLEWARE] path:", pathname);
-  console.log("[MIDDLEWARE] has user_session:", !!sessionCookie);
-  console.log("[MIDDLEWARE] user_session raw:", sessionCookie);
+  if (currentHost && currentHost !== canonicalHost) {
+    const url = request.nextUrl.clone();
+    url.host = canonicalHost;
+    url.protocol = "https:";
+    return NextResponse.redirect(url, 308);
+  }
+
+  const sessionCookie = request.cookies.get("user_session")?.value;
 
   let isAuthenticated = false;
 
@@ -43,40 +54,29 @@ export async function middleware(request: NextRequest) {
       ) {
         isAuthenticated = true;
       }
-
-      console.log("[MIDDLEWARE] parsed session:", session);
-      console.log("[MIDDLEWARE] isAuthenticated:", isAuthenticated);
     } catch {
       console.error("[MIDDLEWARE] Invalid session cookie");
     }
   }
 
-  /* ==========================================
-     📱 MOBILE BLOCK FOR DASHBOARD
-  ========================================== */
+  // Debug (voi poistaa myöhemmin)
+  console.log("[MIDDLEWARE] path:", pathname + search);
+  console.log("[MIDDLEWARE] isAuthenticated:", isAuthenticated);
 
+  // Mobile block dashboardille
   const userAgent = request.headers.get("user-agent");
-
   if (pathname.startsWith("/dashboard") && isMobile(userAgent)) {
     return NextResponse.redirect(new URL("/mobile-not-supported", request.url));
   }
 
-  /* ==========================================
-     🔒 DASHBOARD AUTH PROTECTION
-  ========================================== */
-
-  if (pathname.startsWith("/dashboard")) {
-    if (!isAuthenticated) {
-      const loginUrl = new URL("/login", request.url);
-      loginUrl.searchParams.set("redirect", pathname);
-      return NextResponse.redirect(loginUrl);
-    }
+  // Dashboard auth
+  if (pathname.startsWith("/dashboard") && !isAuthenticated) {
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("redirect", pathname);
+    return NextResponse.redirect(loginUrl);
   }
 
-  /* ==========================================
-     🔁 REDIRECT AUTH USERS FROM LOGIN
-  ========================================== */
-
+  // Login -> dashboard jos jo kirjautunut
   if ((pathname === "/" || pathname === "/login") && isAuthenticated) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
