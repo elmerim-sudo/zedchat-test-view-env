@@ -254,7 +254,7 @@ const Page = () => {
                     onClick={handleSaveSection}
                     disabled={isSaving}
                   >
-                    {isSaving ? "Luodaan..." : "Luo osasto"}
+                    {isSaving ? "Luodaan..." : "Julkaise aihe"}
                   </Button>
                 </div>
               )}
