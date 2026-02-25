@@ -1,10 +1,10 @@
 "use client";
 
 /* ======================================================
-   ZedChat Embed — LIGHT / MODERN UI (MOBILE WIDTH LOCK FIX)
-   - Desktop fixed (380×520 / r12) by parent
-   - Mobile fullscreen decided by PARENT (host viewport)
-   - Prevent horizontal zoom/scroll on iPhone keyboard open
+   ZedChat Embed — LIGHT / PREMIUM UI (same layout, vaalea)
+   - Logic preserved
+   - Modern "apple-ish" light styling
+   - Mobile width lock fixes kept
 ====================================================== */
 
 import { Button } from "@/components/ui/button";
@@ -47,14 +47,7 @@ const AVATAR = "https://zedchat.fi/wp-content/uploads/2026/02/Zedchat-3.png";
    UI CONSTANTS
 ====================================================== */
 
-const FALLBACK_PRIMARY = "#4f46e5";
-const LIGHT_BG = "bg-white";
-const LIGHT_SURFACE = "bg-white";
-const LIGHT_SUBTLE = "bg-zinc-50";
-const LIGHT_BORDER = "border-zinc-200";
-const TEXT_MAIN = "text-zinc-900";
-const TEXT_MUTED_2 = "text-zinc-400";
-
+const FALLBACK_PRIMARY = "#7a5af8";
 const ONLINE_DOT_SIZE = 10;
 const ONLINE_DOT_COLOR = "#22c55e";
 
@@ -88,7 +81,6 @@ const EmbedPage = () => {
   };
 
   useEffect(() => {
-    // ✅ Iframe document hardening (important on iOS)
     document.body.style.backgroundColor = "transparent";
     document.documentElement.style.backgroundColor = "transparent";
     document.documentElement.style.overflowX = "hidden";
@@ -98,7 +90,6 @@ const EmbedPage = () => {
     document.body.style.width = "100%";
     document.documentElement.style.width = "100%";
 
-    // ✅ Ensure viewport meta exists and is strict enough
     let viewport = document.querySelector('meta[name="viewport"]');
     if (!viewport) {
       viewport = document.createElement("meta");
@@ -127,7 +118,7 @@ const EmbedPage = () => {
       postResize({
         width: "380px",
         height: "520px",
-        borderRadius: "12px",
+        borderRadius: "16px",
         state: "open",
       });
     } else {
@@ -274,16 +265,11 @@ const EmbedPage = () => {
 
   if (error && isOpen) {
     return (
-      <div
-        className={cn(
-          "flex flex-col items-center justify-center h-full p-6 text-center rounded-xl border",
-          LIGHT_BG,
-          LIGHT_BORDER,
-          "shadow-lg"
-        )}
-      >
-        <AlertCircle className="w-10 h-10 mb-2 text-red-500" />
-        <p className={cn("text-sm", TEXT_MAIN)}>{error}</p>
+      <div className="h-full rounded-2xl border border-zinc-200/90 bg-white/90 backdrop-blur-xl shadow-[0_18px_50px_rgba(0,0,0,0.12)] p-6 flex flex-col items-center justify-center text-center">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-red-100 bg-red-50">
+          <AlertCircle className="w-6 h-6 text-red-500" />
+        </div>
+        <p className="text-sm text-zinc-800">{error}</p>
       </div>
     );
   }
@@ -292,13 +278,16 @@ const EmbedPage = () => {
     return (
       <button
         onClick={toggleOpen}
-        className={cn(
-          "w-[60px] h-[60px] rounded-full flex items-center justify-center shadow-lg hover:brightness-110 transition-all text-white",
-          "active:scale-[0.98]"
-        )}
-        style={{ background: `linear-gradient(135deg, ${primaryColor}, #6366f1)` }}
+        className="group relative w-[60px] h-[60px] rounded-full flex items-center justify-center text-white transition-all active:scale-[0.98]"
+        style={{
+          background: `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`,
+          boxShadow:
+            "0 14px 28px rgba(122,90,248,.35), 0 8px 20px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.28)",
+        }}
       >
-        <MessageCircle className="w-8 h-8" />
+        <span className="absolute inset-[1px] rounded-full border border-white/20 pointer-events-none" />
+        <span className="absolute inset-0 rounded-full bg-[radial-gradient(circle_at_28%_22%,rgba(255,255,255,.35),transparent_45%)] pointer-events-none" />
+        <MessageCircle className="w-7 h-7 relative z-10 transition-transform group-hover:scale-105" />
       </button>
     );
   }
@@ -311,6 +300,7 @@ const EmbedPage = () => {
         height: ONLINE_DOT_SIZE,
         backgroundColor: ONLINE_DOT_COLOR,
         borderRadius: "9999px",
+        boxShadow: "0 0 0 3px rgba(255,255,255,.95)",
       }}
     />
   );
@@ -325,7 +315,15 @@ const EmbedPage = () => {
     className?: string;
   }) => (
     <div className={cn("relative flex-shrink-0", className)} style={{ width: size, height: size }}>
-      <div className="w-full h-full rounded-full overflow-hidden bg-zinc-100" style={{ aspectRatio: "1 / 1" }}>
+      <div
+        className="w-full h-full rounded-full overflow-hidden"
+        style={{
+          background: "linear-gradient(180deg,#ffffff,#f4f5fb)",
+          border: "1px solid rgba(255,255,255,.95)",
+          boxShadow: "0 8px 16px rgba(0,0,0,.08)",
+          aspectRatio: "1 / 1",
+        }}
+      >
         <img src={AVATAR} alt="Asiakaspalvelija" className="w-full h-full object-cover" draggable={false} />
       </div>
       {withDot && <OnlineDot className="bottom-0 right-0" />}
@@ -334,82 +332,100 @@ const EmbedPage = () => {
 
   return (
     <div
-      className={cn(
-        "flex flex-col w-full h-[100dvh] max-w-full overflow-hidden",
-        LIGHT_BG,
-        "border",
-        LIGHT_BORDER,
-        "shadow-2xl rounded-none"
-      )}
+      className="relative flex flex-col w-full h-[100dvh] max-w-full overflow-hidden rounded-none border border-white/70"
       style={{
         width: "100%",
         maxWidth: "100%",
         overflowX: "hidden",
         touchAction: "pan-y",
+        background:
+          "radial-gradient(380px 180px at 15% -10%, rgba(122,90,248,.12), transparent 60%), radial-gradient(280px 140px at 100% 0%, rgba(6,208,255,.10), transparent 60%), linear-gradient(180deg,#f8f9ff,#f4f6fb)",
+        boxShadow:
+          "0 24px 60px rgba(15,23,42,.14), inset 0 1px 0 rgba(255,255,255,.85)",
       }}
     >
+      {/* soft inner border glow */}
+      <div className="pointer-events-none absolute inset-0 rounded-none border border-white/50" />
+
       {/* HEADER */}
       <div
-        className={cn(
-          "h-14 min-h-14 flex items-center justify-between px-4 shrink-0 z-20",
-          "bg-white/90 backdrop-blur border-b",
-          LIGHT_BORDER
-        )}
+        className="relative h-14 min-h-14 shrink-0 z-20 px-3.5 flex items-center justify-between border-b"
+        style={{
+          borderColor: "rgba(255,255,255,.75)",
+          background:
+            "linear-gradient(180deg, rgba(255,255,255,.88), rgba(255,255,255,.72))",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
+          boxShadow: "inset 0 1px 0 rgba(255,255,255,.9)",
+        }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Avatar size={34} withDot />
           <div className="leading-tight min-w-0">
-            <h1 className={cn("text-sm font-semibold truncate", TEXT_MAIN)}>Asiakaspalvelu</h1>
+            <h1 className="text-[13px] font-semibold text-zinc-900 truncate">Asiakaspalvelu</h1>
             <span className="text-[11px] font-medium text-emerald-600">Puhut tekoälyn kanssa</span>
           </div>
         </div>
 
         <button
           onClick={toggleOpen}
-          className={cn("p-2 rounded-lg transition-colors shrink-0", "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100")}
+          className="shrink-0 p-2 rounded-xl transition-all text-zinc-500 hover:text-zinc-900 active:scale-[0.97]"
           aria-label="Pienennä chat"
+          style={{
+            background: "rgba(255,255,255,.65)",
+            border: "1px solid rgba(255,255,255,.75)",
+            boxShadow: "0 6px 12px rgba(0,0,0,.05)",
+          }}
         >
-          <ChevronDown className="w-5 h-5" />
+          <ChevronDown className="w-4 h-4" />
         </button>
       </div>
 
       {/* MESSAGES */}
       <div
-        className={cn("flex-1 min-h-0 overflow-y-auto px-4 py-4", LIGHT_SUBTLE)}
+        className="relative flex-1 min-h-0 overflow-y-auto px-3 py-3"
         style={{
           WebkitOverflowScrolling: "touch",
           overflowX: "hidden",
           overscrollBehavior: "contain",
+          background:
+            "radial-gradient(340px 130px at 0% 0%, rgba(122,90,248,.05), transparent 60%), radial-gradient(280px 120px at 100% 10%, rgba(6,208,255,.04), transparent 60%)",
         }}
       >
-        <div className="space-y-5 pb-4 max-w-full overflow-x-hidden">
+        <div className="space-y-4 pb-3 max-w-full overflow-x-hidden">
           {messages.map((msg, i) => (
             <div key={i} className={cn("flex w-full max-w-full", msg.role === "user" ? "justify-end" : "justify-start")}>
               <div
                 className={cn(
-                  "flex gap-3 w-auto max-w-[92%]",
+                  "flex gap-2.5 w-auto max-w-[94%]",
                   msg.role === "user" ? "flex-row-reverse" : "flex-row"
                 )}
               >
                 {msg.role !== "user" && (
                   <div className="pt-[2px] shrink-0">
-                    <Avatar size={36} withDot />
+                    <Avatar size={34} withDot />
                   </div>
                 )}
 
                 <div className="space-y-2 min-w-0 max-w-full">
                   <div
                     className={cn(
-                      "px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm break-words whitespace-pre-wrap",
-                      msg.role === "user"
-                        ? "bg-zinc-900 text-white rounded-tr-sm"
-                        : "bg-white text-zinc-900 border border-zinc-200 rounded-tl-sm"
+                      "relative px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed break-words whitespace-pre-wrap",
+                      msg.role === "user" ? "text-white rounded-tr-md" : "text-zinc-900 rounded-tl-md"
                     )}
                     style={{
+                      background:
+                        msg.role === "user"
+                          ? `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`
+                          : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))",
+                      border:
+                        msg.role === "user"
+                          ? "1px solid rgba(255,255,255,.18)"
+                          : "1px solid rgba(255,255,255,.95)",
                       boxShadow:
                         msg.role === "user"
-                          ? "0 10px 26px rgba(0,0,0,0.12)"
-                          : "0 10px 22px rgba(0,0,0,0.06)",
+                          ? "0 14px 28px rgba(122,90,248,.22), inset 0 1px 0 rgba(255,255,255,.22)"
+                          : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
                       wordBreak: "break-word",
                       overflowWrap: "anywhere",
                     }}
@@ -418,16 +434,27 @@ const EmbedPage = () => {
                   </div>
 
                   {msg.isWelcome && sections.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1 max-w-full">
+                    <div className="flex flex-wrap gap-2 pt-0.5 max-w-full">
                       {sections.map((section) => (
                         <button
                           key={section.id}
                           onClick={() => handleSectionClick(section.name)}
-                          className={cn(
-                            "px-3 py-1.5 rounded-full text-xs font-medium transition-all",
-                            "border border-zinc-200 bg-white hover:bg-zinc-100",
-                            "text-zinc-700 shadow-sm hover:shadow active:scale-[0.98]"
-                          )}
+                          className="px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-[0.98]"
+                          style={{
+                            color: "#3f3f46",
+                            background:
+                              activeSection === section.name
+                                ? "linear-gradient(180deg, rgba(122,90,248,.12), rgba(122,90,248,.08))"
+                                : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.82))",
+                            border:
+                              activeSection === section.name
+                                ? "1px solid rgba(122,90,248,.22)"
+                                : "1px solid rgba(255,255,255,.92)",
+                            boxShadow:
+                              activeSection === section.name
+                                ? "0 8px 16px rgba(122,90,248,.10)"
+                                : "0 6px 12px rgba(15,23,42,.05)",
+                          }}
                         >
                           {section.name}
                         </button>
@@ -441,15 +468,22 @@ const EmbedPage = () => {
 
           {isTyping && (
             <div className="flex w-full justify-start">
-              <div className="flex max-w-[92%] gap-3 flex-row">
+              <div className="flex max-w-[94%] gap-2.5 flex-row">
                 <div className="pt-[2px] shrink-0">
-                  <Avatar size={36} withDot />
+                  <Avatar size={34} withDot />
                 </div>
 
-                <div className="px-4 py-3 rounded-2xl bg-white border border-zinc-200 shadow-sm flex items-center gap-1">
-                  <div className="w-2 h-2 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
-                  <div className="w-2 h-2 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
-                  <div className="w-2 h-2 bg-zinc-400 rounded-full animate-bounce" />
+                <div
+                  className="px-3.5 py-2.5 rounded-2xl rounded-tl-md flex items-center gap-1.5"
+                  style={{
+                    background: "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))",
+                    border: "1px solid rgba(255,255,255,.95)",
+                    boxShadow: "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
+                  }}
+                >
+                  <div className="w-1.5 h-1.5 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                  <div className="w-1.5 h-1.5 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                  <div className="w-1.5 h-1.5 bg-zinc-400 rounded-full animate-bounce" />
                 </div>
               </div>
             </div>
@@ -461,23 +495,27 @@ const EmbedPage = () => {
 
       {/* INPUT */}
       <div
-        className={cn("shrink-0 z-20 px-4 pt-3 bg-white")}
+        className="relative shrink-0 z-20 px-3 pt-2.5"
         style={{
-          paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-          borderTop: "1px solid rgba(228,228,231,1)",
+          paddingBottom: "calc(10px + env(safe-area-inset-bottom, 0px))",
+          borderTop: "1px solid rgba(255,255,255,.75)",
           maxWidth: "100%",
           overflowX: "hidden",
+          background:
+            "linear-gradient(180deg, rgba(255,255,255,.72), rgba(255,255,255,.9))",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
         }}
       >
         <div className="relative w-full max-w-full">
           <div
-            className={cn(
-              "relative rounded-2xl border border-zinc-200 bg-white shadow-sm transition-all w-full max-w-full"
-            )}
+            className="relative rounded-2xl w-full max-w-full transition-all"
             style={{
+              border: "1px solid rgba(255,255,255,.95)",
+              background: "linear-gradient(180deg,#ffffff,#fcfcff)",
               boxShadow: input.trim()
-                ? `0 0 0 2px ${primaryColor}22, 0 18px 40px rgba(0,0,0,0.08)`
-                : "0 10px 26px rgba(0,0,0,0.08)",
+                ? `0 0 0 2px ${primaryColor}20, 0 14px 34px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9)`
+                : "0 12px 28px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)",
             }}
           >
             <Textarea
@@ -487,15 +525,15 @@ const EmbedPage = () => {
               disabled={!activeSection}
               placeholder={activeSection ? "Kirjoita viestisi..." : "Valitse ensin aihe..."}
               className={cn(
-                "min-h-[52px] max-h-[140px] w-full max-w-full",
-                "px-4 pt-3 pb-2 pr-14",
+                "min-h-[50px] max-h-[140px] w-full max-w-full",
+                "px-3.5 pt-3 pb-2 pr-14",
                 "text-zinc-900 placeholder:text-zinc-400",
                 "bg-transparent border-0 rounded-2xl resize-none",
                 "focus-visible:ring-0 focus-visible:ring-offset-0",
-                "disabled:opacity-50 disabled:cursor-not-allowed"
+                "disabled:opacity-60 disabled:cursor-not-allowed"
               )}
               style={{
-                fontSize: "16px", // ✅ iOS safari zoom fix
+                fontSize: "16px", // iOS zoom fix
                 lineHeight: "1.35",
                 overflowX: "hidden",
               }}
@@ -506,23 +544,30 @@ const EmbedPage = () => {
               onClick={handleSend}
               disabled={!activeSection || !input.trim()}
               className={cn(
-                "absolute right-2 bottom-2 h-9 w-9 rounded-full shadow-md transition-all",
+                "absolute right-2 bottom-2 h-8.5 w-8.5 rounded-full shadow-md transition-all",
                 !activeSection || !input.trim()
                   ? "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                   : "text-white hover:scale-[1.03] active:scale-[0.97]"
               )}
               style={
                 activeSection && input.trim()
-                  ? { background: `linear-gradient(135deg, ${primaryColor}, #6366f1)`, color: "white" }
-                  : {}
+                  ? {
+                      background: `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`,
+                      color: "white",
+                      border: "1px solid rgba(255,255,255,.18)",
+                      boxShadow: "0 10px 18px rgba(122,90,248,.28), inset 0 1px 0 rgba(255,255,255,.22)",
+                    }
+                  : {
+                      border: "1px solid rgba(0,0,0,.04)",
+                    }
               }
             >
-              <Send className="w-4 h-4" />
+              <Send className="w-3.5 h-3.5" />
             </Button>
           </div>
         </div>
 
-        <div className={cn("mt-3 text-center text-[11px]", TEXT_MUTED_2)}>
+        <div className="mt-2.5 mb-0.5 text-center text-[10.5px] text-zinc-400">
           <a
             href="https://zedchat.fi"
             target="_blank"
