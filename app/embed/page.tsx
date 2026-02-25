@@ -1,9 +1,10 @@
 "use client";
 
 /* ======================================================
-   ZedChat Embed — LIGHT / PREMIUM UI (same layout, vaalea)
+   ZedChat Embed — LIGHT / WORLD-CLASS UI (brand-color + apple-ish tails)
    - Logic preserved
-   - Modern "apple-ish" light styling
+   - All gradients derived from metadata.color (customer color)
+   - Apple-ish bubble shape + subtle message tail
    - Mobile width lock fixes kept
 ====================================================== */
 
@@ -52,6 +53,52 @@ const ONLINE_DOT_SIZE = 10;
 const ONLINE_DOT_COLOR = "#22c55e";
 
 /* ======================================================
+   COLOR UTILS (no deps)
+====================================================== */
+
+function normalizeHex(hex: string) {
+  const h = (hex || "").trim();
+  if (!h) return FALLBACK_PRIMARY;
+  if (/^#[0-9a-fA-F]{3}$/.test(h)) {
+    const r = h[1],
+      g = h[2],
+      b = h[3];
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  if (/^#[0-9a-fA-F]{6}$/.test(h)) return h;
+  return FALLBACK_PRIMARY;
+}
+
+function clamp(n: number, min = 0, max = 255) {
+  return Math.min(max, Math.max(min, n));
+}
+
+function hexToRgb(hex: string) {
+  const h = normalizeHex(hex).slice(1);
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return { r, g, b };
+}
+
+function rgbToHex(r: number, g: number, b: number) {
+  const to = (x: number) => clamp(Math.round(x)).toString(16).padStart(2, "0");
+  return `#${to(r)}${to(g)}${to(b)}`;
+}
+
+function lighten(hex: string, amt: number) {
+  const { r, g, b } = hexToRgb(hex);
+  const a = Math.min(1, Math.max(0, amt));
+  return rgbToHex(r + (255 - r) * a, g + (255 - g) * a, b + (255 - b) * a);
+}
+
+function rgba(hex: string, alpha: number) {
+  const { r, g, b } = hexToRgb(hex);
+  const a = Math.min(1, Math.max(0, alpha));
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/* ======================================================
    COMPONENT
 ====================================================== */
 
@@ -77,10 +124,14 @@ const EmbedPage = () => {
 
   const postResize = ({ width, height, borderRadius, state }: ResizePayload) => {
     if (typeof window === "undefined") return;
-    window.parent?.postMessage({ type: "resize", width, height, borderRadius, state }, "*");
+    window.parent?.postMessage(
+      { type: "resize", width, height, borderRadius, state },
+      "*"
+    );
   };
 
   useEffect(() => {
+    // iOS hardening
     document.body.style.backgroundColor = "transparent";
     document.documentElement.style.backgroundColor = "transparent";
     document.documentElement.style.overflowX = "hidden";
@@ -90,6 +141,7 @@ const EmbedPage = () => {
     document.body.style.width = "100%";
     document.documentElement.style.width = "100%";
 
+    // viewport lock (prevents iOS keyboard zoom mess)
     let viewport = document.querySelector('meta[name="viewport"]');
     if (!viewport) {
       viewport = document.createElement("meta");
@@ -176,7 +228,10 @@ const EmbedPage = () => {
 
   useEffect(() => {
     if (scrollViewportRef.current) {
-      scrollViewportRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+      scrollViewportRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
     }
   }, [messages, isTyping, isOpen]);
 
@@ -212,7 +267,10 @@ const EmbedPage = () => {
 
       if (res.ok) {
         const data = JSON.parse(text);
-        setMessages((prev) => [...prev, { role: "assistant", content: data.response, section: null }]);
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: data.response, section: null },
+        ]);
       } else {
         setMessages((prev) => [
           ...prev,
@@ -259,7 +317,23 @@ const EmbedPage = () => {
     }
   };
 
-  const primaryColor = metadata?.color || FALLBACK_PRIMARY;
+  /* ======================================================
+     BRAND COLORS (derived)
+  ====================================================== */
+
+  const primary = normalizeHex(metadata?.color || FALLBACK_PRIMARY);
+  const g1 = primary;
+  const g2 = lighten(primary, 0.12);
+
+  const glowA = rgba(primary, 0.13);
+  const glowB = rgba(lighten(primary, 0.32), 0.14);
+
+  const shadowBrand = `0 14px 28px ${rgba(primary, 0.28)}, 0 8px 20px rgba(0,0,0,.16)`;
+  const shadowBrandSoft = `0 12px 26px ${rgba(primary, 0.18)}, 0 8px 20px rgba(15,23,42,.10)`;
+
+  // Apple-ish radiuses (soft, consistent)
+  const R_BUBBLE = 18; // base bubble radius
+  const R_CORNER = 12; // "special" corner radius (like iMessage)
 
   if (loading) return null;
 
@@ -280,9 +354,8 @@ const EmbedPage = () => {
         onClick={toggleOpen}
         className="group relative w-[60px] h-[60px] rounded-full flex items-center justify-center text-white transition-all active:scale-[0.98]"
         style={{
-          background: `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`,
-          boxShadow:
-            "0 14px 28px rgba(122,90,248,.35), 0 8px 20px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.28)",
+          background: `linear-gradient(135deg, ${g1}, ${g2})`,
+          boxShadow: `${shadowBrand}, inset 0 1px 0 rgba(255,255,255,.28)`,
         }}
       >
         <span className="absolute inset-[1px] rounded-full border border-white/20 pointer-events-none" />
@@ -314,7 +387,10 @@ const EmbedPage = () => {
     withDot?: boolean;
     className?: string;
   }) => (
-    <div className={cn("relative flex-shrink-0", className)} style={{ width: size, height: size }}>
+    <div
+      className={cn("relative flex-shrink-0", className)}
+      style={{ width: size, height: size }}
+    >
       <div
         className="w-full h-full rounded-full overflow-hidden"
         style={{
@@ -324,10 +400,40 @@ const EmbedPage = () => {
           aspectRatio: "1 / 1",
         }}
       >
-        <img src={AVATAR} alt="Asiakaspalvelija" className="w-full h-full object-cover" draggable={false} />
+        <img
+          src={AVATAR}
+          alt="Asiakaspalvelija"
+          className="w-full h-full object-cover"
+          draggable={false}
+        />
       </div>
       {withDot && <OnlineDot className="bottom-0 right-0" />}
     </div>
+  );
+
+  // Small, rounded “tail” (diamond) — subtle + clean.
+  const BubbleTail = ({
+    side,
+    background,
+  }: {
+    side: "left" | "right";
+    background: string;
+  }) => (
+    <span
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        bottom: 8,
+        ...(side === "right" ? { right: -4 } : { left: -4 }),
+        width: 14,
+        height: 14,
+        background,
+        transform: "rotate(45deg)",
+        borderRadius: 5,
+        boxShadow: "0 10px 18px rgba(15,23,42,.08)",
+        opacity: 0.98,
+      }}
+    />
   );
 
   return (
@@ -338,8 +444,11 @@ const EmbedPage = () => {
         maxWidth: "100%",
         overflowX: "hidden",
         touchAction: "pan-y",
-        background:
-          "radial-gradient(380px 180px at 15% -10%, rgba(122,90,248,.12), transparent 60%), radial-gradient(280px 140px at 100% 0%, rgba(6,208,255,.10), transparent 60%), linear-gradient(180deg,#f8f9ff,#f4f6fb)",
+        background: `
+          radial-gradient(380px 180px at 15% -10%, ${glowA}, transparent 60%),
+          radial-gradient(320px 160px at 100% 0%, ${glowB}, transparent 60%),
+          linear-gradient(180deg,#f9faff,#f4f6fb)
+        `,
         boxShadow:
           "0 24px 60px rgba(15,23,42,.14), inset 0 1px 0 rgba(255,255,255,.85)",
       }}
@@ -353,17 +462,21 @@ const EmbedPage = () => {
         style={{
           borderColor: "rgba(255,255,255,.75)",
           background:
-            "linear-gradient(180deg, rgba(255,255,255,.88), rgba(255,255,255,.72))",
+            "linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.74))",
           backdropFilter: "blur(12px)",
           WebkitBackdropFilter: "blur(12px)",
-          boxShadow: "inset 0 1px 0 rgba(255,255,255,.9)",
+          boxShadow: "inset 0 1px 0 rgba(255,255,255,.92)",
         }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <Avatar size={34} withDot />
           <div className="leading-tight min-w-0">
-            <h1 className="text-[13px] font-semibold text-zinc-900 truncate">Asiakaspalvelu</h1>
-            <span className="text-[11px] font-medium text-emerald-600">Puhut tekoälyn kanssa</span>
+            <h1 className="text-[13px] font-semibold text-zinc-900 truncate">
+              Asiakaspalvelu
+            </h1>
+            <span className="text-[11px] font-medium text-emerald-600">
+              Puhut tekoälyn kanssa
+            </span>
           </div>
         </div>
 
@@ -372,8 +485,8 @@ const EmbedPage = () => {
           className="shrink-0 p-2 rounded-xl transition-all text-zinc-500 hover:text-zinc-900 active:scale-[0.97]"
           aria-label="Pienennä chat"
           style={{
-            background: "rgba(255,255,255,.65)",
-            border: "1px solid rgba(255,255,255,.75)",
+            background: "rgba(255,255,255,.70)",
+            border: "1px solid rgba(255,255,255,.78)",
             boxShadow: "0 6px 12px rgba(0,0,0,.05)",
           }}
         >
@@ -388,83 +501,103 @@ const EmbedPage = () => {
           WebkitOverflowScrolling: "touch",
           overflowX: "hidden",
           overscrollBehavior: "contain",
-          background:
-            "radial-gradient(340px 130px at 0% 0%, rgba(122,90,248,.05), transparent 60%), radial-gradient(280px 120px at 100% 10%, rgba(6,208,255,.04), transparent 60%)",
         }}
       >
         <div className="space-y-4 pb-3 max-w-full overflow-x-hidden">
-          {messages.map((msg, i) => (
-            <div key={i} className={cn("flex w-full max-w-full", msg.role === "user" ? "justify-end" : "justify-start")}>
+          {messages.map((msg, i) => {
+            const isUser = msg.role === "user";
+
+            const bubbleBg = isUser
+              ? `linear-gradient(135deg, ${g1}, ${g2})`
+              : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))";
+
+            return (
               <div
+                key={i}
                 className={cn(
-                  "flex gap-2.5 w-auto max-w-[94%]",
-                  msg.role === "user" ? "flex-row-reverse" : "flex-row"
+                  "flex w-full max-w-full",
+                  isUser ? "justify-end" : "justify-start"
                 )}
               >
-                {msg.role !== "user" && (
-                  <div className="pt-[2px] shrink-0">
-                    <Avatar size={34} withDot />
-                  </div>
-                )}
-
-                <div className="space-y-2 min-w-0 max-w-full">
-                  <div
-                    className={cn(
-                      "relative px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed break-words whitespace-pre-wrap",
-                      msg.role === "user" ? "text-white rounded-tr-md" : "text-zinc-900 rounded-tl-md"
-                    )}
-                    style={{
-                      background:
-                        msg.role === "user"
-                          ? `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`
-                          : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))",
-                      border:
-                        msg.role === "user"
-                          ? "1px solid rgba(255,255,255,.18)"
-                          : "1px solid rgba(255,255,255,.95)",
-                      boxShadow:
-                        msg.role === "user"
-                          ? "0 14px 28px rgba(122,90,248,.22), inset 0 1px 0 rgba(255,255,255,.22)"
-                          : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
-                      wordBreak: "break-word",
-                      overflowWrap: "anywhere",
-                    }}
-                  >
-                    {msg.content}
-                  </div>
-
-                  {msg.isWelcome && sections.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-0.5 max-w-full">
-                      {sections.map((section) => (
-                        <button
-                          key={section.id}
-                          onClick={() => handleSectionClick(section.name)}
-                          className="px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-[0.98]"
-                          style={{
-                            color: "#3f3f46",
-                            background:
-                              activeSection === section.name
-                                ? "linear-gradient(180deg, rgba(122,90,248,.12), rgba(122,90,248,.08))"
-                                : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.82))",
-                            border:
-                              activeSection === section.name
-                                ? "1px solid rgba(122,90,248,.22)"
-                                : "1px solid rgba(255,255,255,.92)",
-                            boxShadow:
-                              activeSection === section.name
-                                ? "0 8px 16px rgba(122,90,248,.10)"
-                                : "0 6px 12px rgba(15,23,42,.05)",
-                          }}
-                        >
-                          {section.name}
-                        </button>
-                      ))}
+                <div
+                  className={cn(
+                    "flex gap-2.5 w-auto max-w-[94%]",
+                    isUser ? "flex-row-reverse" : "flex-row"
+                  )}
+                >
+                  {!isUser && (
+                    <div className="pt-[2px] shrink-0">
+                      <Avatar size={34} withDot />
                     </div>
                   )}
+
+                  <div className="space-y-2 min-w-0 max-w-full">
+                    <div
+                      className="relative px-3.5 py-2.5 text-[13px] leading-relaxed break-words whitespace-pre-wrap"
+                      style={{
+                        background: bubbleBg,
+                        color: isUser ? "#fff" : "#111827",
+                        border: isUser
+                          ? "1px solid rgba(255,255,255,.18)"
+                          : "1px solid rgba(255,255,255,.95)",
+                        boxShadow: isUser
+                          ? `${shadowBrandSoft}, inset 0 1px 0 rgba(255,255,255,.16)`
+                          : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
+                        wordBreak: "break-word",
+                        overflowWrap: "anywhere",
+
+                        // Apple-ish bubble radiuses:
+                        borderRadius: R_BUBBLE,
+                        ...(isUser
+                          ? { borderTopRightRadius: R_CORNER }
+                          : { borderTopLeftRadius: R_CORNER }),
+                      }}
+                    >
+                      {/* subtle tail */}
+                      <BubbleTail
+                        side={isUser ? "right" : "left"}
+                        background={bubbleBg}
+                      />
+
+                      {msg.content}
+                    </div>
+
+                    {msg.isWelcome && sections.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-0.5 max-w-full">
+                        {sections.map((section) => {
+                          const active = activeSection === section.name;
+                          return (
+                            <button
+                              key={section.id}
+                              onClick={() => handleSectionClick(section.name)}
+                              className="px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-[0.98]"
+                              style={{
+                                color: "#3f3f46",
+                                background: active
+                                  ? `linear-gradient(180deg, ${rgba(primary, 0.12)}, ${rgba(
+                                      primary,
+                                      0.08
+                                    )})`
+                                  : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.82))",
+                                border: active
+                                  ? `1px solid ${rgba(primary, 0.22)}`
+                                  : "1px solid rgba(255,255,255,.92)",
+                                boxShadow: active
+                                  ? `0 10px 18px ${rgba(primary, 0.10)}`
+                                  : "0 6px 12px rgba(15,23,42,.05)",
+                              }}
+                            >
+                              {section.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {isTyping && (
             <div className="flex w-full justify-start">
@@ -474,11 +607,14 @@ const EmbedPage = () => {
                 </div>
 
                 <div
-                  className="px-3.5 py-2.5 rounded-2xl rounded-tl-md flex items-center gap-1.5"
+                  className="px-3.5 py-2.5 rounded-2xl flex items-center gap-1.5"
                   style={{
-                    background: "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))",
+                    background:
+                      "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))",
                     border: "1px solid rgba(255,255,255,.95)",
-                    boxShadow: "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
+                    boxShadow:
+                      "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
+                    borderTopLeftRadius: R_CORNER,
                   }}
                 >
                   <div className="w-1.5 h-1.5 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
@@ -502,7 +638,7 @@ const EmbedPage = () => {
           maxWidth: "100%",
           overflowX: "hidden",
           background:
-            "linear-gradient(180deg, rgba(255,255,255,.72), rgba(255,255,255,.9))",
+            "linear-gradient(180deg, rgba(255,255,255,.72), rgba(255,255,255,.92))",
           backdropFilter: "blur(12px)",
           WebkitBackdropFilter: "blur(12px)",
         }}
@@ -514,7 +650,7 @@ const EmbedPage = () => {
               border: "1px solid rgba(255,255,255,.95)",
               background: "linear-gradient(180deg,#ffffff,#fcfcff)",
               boxShadow: input.trim()
-                ? `0 0 0 2px ${primaryColor}20, 0 14px 34px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9)`
+                ? `0 0 0 2px ${rgba(primary, 0.14)}, 0 14px 34px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9)`
                 : "0 12px 28px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)",
             }}
           >
@@ -523,7 +659,9 @@ const EmbedPage = () => {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={!activeSection}
-              placeholder={activeSection ? "Kirjoita viestisi..." : "Valitse ensin aihe..."}
+              placeholder={
+                activeSection ? "Kirjoita viestisi..." : "Valitse ensin aihe..."
+              }
               className={cn(
                 "min-h-[50px] max-h-[140px] w-full max-w-full",
                 "px-3.5 pt-3 pb-2 pr-14",
@@ -544,7 +682,7 @@ const EmbedPage = () => {
               onClick={handleSend}
               disabled={!activeSection || !input.trim()}
               className={cn(
-                "absolute right-2 bottom-2 h-8.5 w-8.5 rounded-full shadow-md transition-all",
+                "absolute right-2 bottom-2 h-9 w-9 rounded-full transition-all",
                 !activeSection || !input.trim()
                   ? "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                   : "text-white hover:scale-[1.03] active:scale-[0.97]"
@@ -552,17 +690,15 @@ const EmbedPage = () => {
               style={
                 activeSection && input.trim()
                   ? {
-                      background: `linear-gradient(135deg, ${primaryColor}, #8b5cf6)`,
+                      background: `linear-gradient(135deg, ${g1}, ${g2})`,
                       color: "white",
                       border: "1px solid rgba(255,255,255,.18)",
-                      boxShadow: "0 10px 18px rgba(122,90,248,.28), inset 0 1px 0 rgba(255,255,255,.22)",
+                      boxShadow: `0 10px 18px ${rgba(primary, 0.26)}, inset 0 1px 0 rgba(255,255,255,.22)`,
                     }
-                  : {
-                      border: "1px solid rgba(0,0,0,.04)",
-                    }
+                  : { border: "1px solid rgba(0,0,0,.04)" }
               }
             >
-              <Send className="w-3.5 h-3.5" />
+              <Send className="w-4 h-4" />
             </Button>
           </div>
         </div>
