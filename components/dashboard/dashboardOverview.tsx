@@ -311,7 +311,7 @@ const DashboardOverView = () => {
                             Ohjataan...
                           </>
                         ) : (
-                          "Päivitä Pro-versioon"
+                          "Aloita 7-päivän kokeilu"
                         )}
                       </Button>
                     </div>

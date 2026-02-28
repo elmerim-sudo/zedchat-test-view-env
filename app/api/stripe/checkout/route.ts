@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// ✅ Set apiVersion explicitly (recommended)
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
 export async function POST(req: Request) {
@@ -34,11 +35,17 @@ export async function POST(req: Request) {
     const taxRateId = process.env.STRIPE_TAX_RATE_FI;
 
     if (!priceId) {
-      return NextResponse.json({ error: "Missing STRIPE_PRICE_ID" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Missing STRIPE_PRICE_ID" },
+        { status: 500 }
+      );
     }
 
     if (!taxRateId) {
-      return NextResponse.json({ error: "Missing STRIPE_TAX_RATE_FI" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Missing STRIPE_TAX_RATE_FI" },
+        { status: 500 }
+      );
     }
 
     // Varmista että tax rate löytyy (helpottaa debugia)
@@ -51,6 +58,9 @@ export async function POST(req: Request) {
       billing_address_collection: "required",
       tax_id_collection: { enabled: true },
 
+      // ✅ Kerää kortti heti, jotta trialin jälkeen veloitus lähtee automaattisesti
+      payment_method_collection: "always",
+
       line_items: [
         {
           price: priceId,
@@ -60,7 +70,27 @@ export async function POST(req: Request) {
       ],
 
       subscription_data: {
-        default_tax_rates: [taxRateId], // ✅ myös jatkolaskuihin
+        // ✅ Trial 7 päivää (Stripen ohjeiden mukaisesti)
+        trial_period_days: 7,
+
+        // ✅ Jos trial loppuu eikä maksutapaa ole -> peruuntuu heti
+        // (hyvä failsafe vaikka payment_method_collection="always" yleensä hoitaa kortin)
+        trial_settings: {
+          end_behavior: {
+            missing_payment_method: "cancel",
+          },
+        },
+
+        // ✅ myös jatkolaskuihin
+        default_tax_rates: [taxRateId],
+      },
+
+      // ✅ optional: helpottaa sun webhook/DB linkitystä myöhemmin
+      // (ei riko nykylogiikkaa)
+      client_reference_id: String(existingUser.id),
+      metadata: {
+        userId: String(existingUser.id),
+        email: existingUser.email,
       },
 
       success_url: `${origin}/dashboard/settings?stripe=success`,

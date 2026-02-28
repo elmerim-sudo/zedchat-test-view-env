@@ -2,11 +2,14 @@
 
 import {
   type LucideIcon,
-  BotIcon,
   GemIcon,
+  BotIcon,
+  BadgePercentIcon,
+  ShieldCheckIcon,
+  InfinityIcon,
+  WalletIcon,
   PaletteIcon,
   PlugIcon,
-  BookOpenIcon,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,24 +27,27 @@ interface PremiumFeatureOverlayProps {
 
 const features: Feature[] = [
   {
-    icon: BotIcon,
-    label: "AI-chatbot automaatio",
-    description: "Älykäs asiakaspalvelu 24/7 ilman manuaalista työtä",
+    icon: InfinityIcon,
+    label: "Rajattomat viestit",
+    description:
+      "Ei viestikattoa – chat voi palvella asiakkaitasi niin paljon kuin tarve vaatii.",
   },
   {
-    icon: BookOpenIcon,
-    label: "Älykäs tietopankki",
-    description: "Kouluta botti omalla sisällölläsi ja dokumenteillasi",
+    icon: WalletIcon,
+    label: "Kaikki kulut sisältyy hintaan",
+    description:
+      "Ei piilokuluja tai lisämaksuja – maksat vain kuukausihinnan (+ alv).",
   },
   {
     icon: PaletteIcon,
-    label: "Widgetin täysi mukautus",
-    description: "Värit, tekstit ja brändi täysin hallinnassasi",
+    label: "Widgetin mukautus",
+    description: "Muokkaa värit, tyyli ja ulkoasu vastaamaan brändiäsi.",
   },
   {
     icon: PlugIcon,
-    label: "Helppo widget-asennus",
-    description: "Yksi skripti – toimii kaikilla sivustoilla",
+    label: "Helppo käyttöönotto",
+    description:
+      "Asennus onnistuu nopeasti valmiilla upotuskoodilla verkkosivuille.",
   },
 ];
 
@@ -72,7 +78,6 @@ export const PremiumFeatureOverlay = ({
 
   return (
     <div className="relative min-h-screen bg-black">
-
       {/* BLUR CONTENT */}
       <div className="pointer-events-none select-none blur-[3px] opacity-40">
         {children}
@@ -84,11 +89,19 @@ export const PremiumFeatureOverlay = ({
       {/* CENTER CONTENT */}
       <div className="absolute inset-0 z-40 flex items-center justify-center p-6">
         <div className="relative w-full max-w-lg">
-
           {/* GLOW EFFECT */}
           <div className="absolute -inset-1 rounded-2xl bg-gradient-to-r from-[#7658ef]/40 via-[#7658ef]/20 to-transparent blur-xl opacity-60" />
 
           <div className="relative rounded-2xl border border-white/10 bg-[#0a0a0f] p-8 shadow-2xl">
+            {/* TOP BADGE */}
+            <div className="flex items-center justify-center mb-5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#7658ef]/35 bg-[#7658ef]/10 px-3 py-1.5">
+                <BadgePercentIcon className="h-4 w-4 text-[#7658ef]" />
+                <span className="text-xs font-medium text-[#c9c1ff]">
+                  Asiakaspalvelua älykkäästi -40%
+                </span>
+              </div>
+            </div>
 
             {/* ICON */}
             <div className="flex items-center justify-center mb-6">
@@ -99,15 +112,68 @@ export const PremiumFeatureOverlay = ({
 
             {/* TITLE */}
             <h2 className="text-2xl font-semibold text-white text-center mb-2">
-              Premium-ominaisuus
+              ZedChat Pro
             </h2>
 
-            <p className="text-sm text-zinc-400 text-center mb-8">
-              Tämä toiminto vaatii{" "}
-              <span className="text-[#7658ef] font-medium">
-                Pro-tilauksen
-              </span>
+            <p className="text-sm text-zinc-400 text-center mb-6">
+              Kaikki tärkeimmät AI-ominaisuudet yhdessä selkeässä paketissa
             </p>
+
+            {/* TRIAL STRIP */}
+            <div className="mb-7">
+              <div className="rounded-xl border border-[#7658ef]/35 bg-[#12121a] px-5 py-4">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 h-9 w-9 rounded-lg bg-[#7658ef]/15 border border-[#7658ef]/30 flex items-center justify-center shrink-0">
+                    <ShieldCheckIcon className="h-4 w-4 text-[#7658ef]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">
+                      7 päivän ilmainen kokeilu
+                    </p>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      Ei veloitusta ennen kokeilun päättymistä. Peruuta milloin
+                      tahansa – ei sitoutumista.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* PRICE BLOCK */}
+            <div className="relative mb-8">
+              <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-[#7658ef]/20 via-[#7658ef]/10 to-transparent blur-lg opacity-60" />
+
+              <div className="relative rounded-xl border border-[#7658ef]/40 bg-[#12121a] px-6 py-5 text-center">
+                <p className="text-xs uppercase tracking-wider text-zinc-400 mb-3">
+                  Hinnoittelu
+                </p>
+
+                <div className="flex items-center justify-center gap-3 mb-2">
+                  <span className="text-sm text-zinc-500 line-through">
+                    59,99 €
+                  </span>
+                  <span className="text-xs font-semibold text-[#0a0a0f] bg-[#c9c1ff] rounded-full px-2 py-1">
+                    -40%
+                  </span>
+                </div>
+
+                <div className="flex items-end justify-center gap-2">
+                  <span className="text-4xl font-semibold text-white">
+                    34,99 €
+                  </span>
+                  <span className="text-sm text-zinc-400 mb-1">
+                    / kk + alv
+                  </span>
+                </div>
+
+                <div className="mt-3 flex items-center justify-center gap-2">
+                  <BotIcon className="h-4 w-4 text-[#7658ef]" />
+                  <p className="text-xs text-zinc-400">
+                    Pysyvästi edullinen: tilaus jatkuu tällä hinnalla
+                  </p>
+                </div>
+              </div>
+            </div>
 
             {/* FEATURES */}
             <div className="space-y-5 mb-8">
@@ -128,43 +194,18 @@ export const PremiumFeatureOverlay = ({
               ))}
             </div>
 
-            {/* PRICE BLOCK */}
-            <div className="relative mb-8">
-
-              {/* Glow taustalle */}
-              <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-[#7658ef]/20 via-[#7658ef]/10 to-transparent blur-lg opacity-60" />
-
-              <div className="relative rounded-xl border border-[#7658ef]/40 bg-[#12121a] px-6 py-5 text-center">
-
-                <p className="text-xs uppercase tracking-wider text-zinc-400 mb-2">
-                  Pro-tilaus
-                </p>
-
-                <div className="flex items-end justify-center gap-1">
-                  <span className="text-4xl font-semibold text-white">
-                    34,99€
-                  </span>
-                  <span className="text-sm text-zinc-400 mb-1">
-                    + alv / kk
-                  </span>
-                </div>
-
-                <p className="text-xs text-zinc-500 mt-2">
-                  Täysi pääsy kaikkiin premium-ominaisuuksiin
-                </p>
-
-              </div>
-            </div>
-
             {/* CTA */}
             <Button
               onClick={handleUpgrade}
               disabled={isLoading}
               className="w-full bg-[#7658ef] hover:bg-[#6a4de0] text-white text-sm font-medium h-11"
             >
-              {isLoading ? "Ohjataan..." : "Päivitä Pro-versioon"}
+              {isLoading ? "Ohjataan..." : "Tilaa ZedChat Pro"}
             </Button>
 
+            <p className="mt-3 text-center text-xs text-zinc-500">
+              Peruuta milloin tahansa • Ei sitoutumista
+            </p>
           </div>
         </div>
       </div>
