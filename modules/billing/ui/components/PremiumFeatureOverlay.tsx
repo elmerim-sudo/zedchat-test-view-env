@@ -51,6 +51,11 @@ const features: Feature[] = [
   },
 ];
 
+// ✅ UUSI HINNOITTELU: 34,99€ -> 29,99€ (alennus ~14,3%)
+const PRICE_WAS = "34,99 €";
+const PRICE_NOW = "29,99 €";
+const DISCOUNT_LABEL = "-14%"; // (34,99 -> 29,99 = ~14,3%)
+
 export const PremiumFeatureOverlay = ({
   children,
 }: PremiumFeatureOverlayProps) => {
@@ -98,7 +103,7 @@ export const PremiumFeatureOverlay = ({
               <div className="inline-flex items-center gap-2 rounded-full border border-[#7658ef]/35 bg-[#7658ef]/10 px-3 py-1.5">
                 <BadgePercentIcon className="h-4 w-4 text-[#7658ef]" />
                 <span className="text-xs font-medium text-[#c9c1ff]">
-                  Asiakaspalvelua älykkäästi -40%
+                  Asiakaspalvelua älykkäästi {DISCOUNT_LABEL}
                 </span>
               </div>
             </div>
@@ -150,20 +155,18 @@ export const PremiumFeatureOverlay = ({
 
                 <div className="flex items-center justify-center gap-3 mb-2">
                   <span className="text-sm text-zinc-500 line-through">
-                    59,99 €
+                    {PRICE_WAS}
                   </span>
                   <span className="text-xs font-semibold text-[#0a0a0f] bg-[#c9c1ff] rounded-full px-2 py-1">
-                    -40%
+                    {DISCOUNT_LABEL}
                   </span>
                 </div>
 
                 <div className="flex items-end justify-center gap-2">
                   <span className="text-4xl font-semibold text-white">
-                    34,99 €
+                    {PRICE_NOW}
                   </span>
-                  <span className="text-sm text-zinc-400 mb-1">
-                    / kk + alv
-                  </span>
+                  <span className="text-sm text-zinc-400 mb-1">/ kk + alv</span>
                 </div>
 
                 <div className="mt-3 flex items-center justify-center gap-2">
