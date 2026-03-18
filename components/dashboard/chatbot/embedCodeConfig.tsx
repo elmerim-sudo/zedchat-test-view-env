@@ -3,13 +3,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertCircle, Check, Code, Copy } from "lucide-react";
 import React, { useState } from "react";
 
-const EmbedCodeConfig = ({ chatbotId }: { chatbotId: string | undefined }) => {
+const EmbedCodeConfig = ({
+  chatbotId,
+  widgetLanguage,
+}: {
+  chatbotId: string | undefined;
+  widgetLanguage?: string;
+}) => {
   const [copied, setCopied] = useState(false);
+  const lang = widgetLanguage || "fi";
 
   const handleCopyCode = () => {
     setCopied(true);
     navigator.clipboard.writeText(
-      `<script src="${process.env.NEXT_PUBLIC_WEBSITE_URI}/widget.js" data-id="${chatbotId}" defer></script>`
+      `<script src="${process.env.NEXT_PUBLIC_WEBSITE_URI}/widget.js" data-id="${chatbotId}" data-lang="${lang}" defer></script>`
     );
     setTimeout(() => setCopied(false), 2000);
   };
@@ -31,7 +38,7 @@ const EmbedCodeConfig = ({ chatbotId }: { chatbotId: string | undefined }) => {
             <code className="text-[10px] text-zinc-400 font-mono block overflow-x-auto whitespace-pre">
               {`<script src="${process.env.NEXT_PUBLIC_WEBSITE_URI}/widget.js" \n  data-id="${
                 chatbotId || "..."
-              }" \n  defer>\n</script>`}
+              }" \n  data-lang="${lang}" \n  defer>\n</script>`}
             </code>
           </div>
           <Button

@@ -5,6 +5,7 @@ import ChatSimulator from "@/components/dashboard/chatbot/chatSimulator";
 import EmbedCodeConfig from "@/components/dashboard/chatbot/embedCodeConfig";
 import { PremiumFeatureOverlay } from "@/modules/billing/ui/components/PremiumFeatureOverlay";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Button } from "@/components/ui/button";
 import React, { useEffect, useRef, useState } from "react";
 
 interface ChatBotMetadata {
@@ -14,6 +15,7 @@ interface ChatBotMetadata {
   welcome_message: string;
   created_at: string;
   source_ids: string[];
+  language?: "fi" | "en" | string;
 }
 
 const ChatbotPage = () => {
@@ -32,6 +34,8 @@ const ChatbotPage = () => {
   const [primaryColor, setPrimaryColor] = useState("#4f46e5");
   const [welcomeMessage, setWelcomeMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [widgetLanguage, setWidgetLanguage] = useState<"fi" | "en">("fi");
+  const [isSavingLanguage, setIsSavingLanguage] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -47,6 +51,7 @@ const ChatbotPage = () => {
 
         setPlan(meData.plan ?? "free");
         setMetadata(metaData);
+        setWidgetLanguage((metaData.language || "fi") as "fi" | "en");
 
         if (metaData) {
           setPrimaryColor(metaData.color || "#4f46e5");
@@ -179,6 +184,33 @@ const ChatbotPage = () => {
     }
   };
 
+  const handleSaveWidgetLanguage = async () => {
+    if (!metadata?.id) return;
+    setIsSavingLanguage(true);
+
+    try {
+      const res = await fetch(`/api/widgets/${metadata.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: widgetLanguage }),
+      });
+
+      if (!res.ok) {
+        console.error("Failed to save widget language:", await res.text());
+        return;
+      }
+
+      const updated = await res.json();
+      setMetadata((prev) =>
+        prev ? { ...prev, language: updated.language || widgetLanguage } : prev
+      );
+    } catch (error) {
+      console.error("Failed to save widget language:", error);
+    } finally {
+      setIsSavingLanguage(false);
+    }
+  };
+
   const hasChanges = metadata
     ? primaryColor !== (metadata.color || "#4f46e5") ||
       welcomeMessage !==
@@ -236,7 +268,40 @@ const ChatbotPage = () => {
                 isSaving={isSaving}
                 hasChanges={hasChanges}
               />
-              <EmbedCodeConfig chatbotId={metadata?.id} />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-medium text-white">Widget language</h3>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Valitse kieli upotukselle ja chatin UI-teksteille.
+                    </p>
+                  </div>
+                </div>
+
+                <select
+                  value={widgetLanguage}
+                  onChange={(e) =>
+                    setWidgetLanguage(e.target.value as "fi" | "en")
+                  }
+                  className="w-full rounded-md border border-white/10 bg-[#0A0A0E] px-3 py-2 text-sm text-white"
+                  disabled={!metadata}
+                >
+                  <option value="fi">Suomi</option>
+                  <option value="en">English</option>
+                </select>
+
+                <Button
+                  onClick={handleSaveWidgetLanguage}
+                  disabled={!metadata || isSavingLanguage}
+                  className="w-full"
+                >
+                  {isSavingLanguage ? "Tallennetaan..." : "Tallenna kieli"}
+                </Button>
+              </div>
+              <EmbedCodeConfig
+                chatbotId={metadata?.id}
+                widgetLanguage={widgetLanguage}
+              />
             </div>
           </ScrollArea>
         </div>

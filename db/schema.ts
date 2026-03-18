@@ -114,6 +114,9 @@ export const widgets = pgTable("widgets", {
   organization_id: text("organization_id").notNull(),
   name: text("name").notNull(),
   allowed_domains: text("allowed_domains").array(),
+  // Widget language for localized UI strings in the embed.
+  // Keep it compatible with widget.js data-lang and /api/widget/config?lang=...
+  language: text("language").default("fi"),
   status: text("status").notNull().default("active"),
   created_at: text("created_at").default(sql`now()`),
 });

@@ -3,13 +3,19 @@
     var script = document.currentScript;
     if (!script) return;
 
-    var widgetId = script.getAttribute("data-id");
+    var widgetId =
+      script.getAttribute("data-widget-id") || script.getAttribute("data-id");
     if (!widgetId) {
       console.error("[ZedChat] Missing data-id");
       return;
     }
 
     var baseUrl = new URL(script.src).origin;
+    var widgetLang =
+      script.dataset.lang || script.getAttribute("data-lang") || "";
+    if (widgetLang) {
+      script.dataset.lang = widgetLang;
+    }
 
     fetch(baseUrl + "/api/widget/session", {
       method: "POST",
@@ -25,7 +31,14 @@
         if (!data || !data.token) throw new Error("Invalid session response");
 
         var iframe = document.createElement("iframe");
-        iframe.src = baseUrl + "/embed?token=" + encodeURIComponent(data.token);
+        iframe.src =
+          baseUrl +
+          "/embed?token=" +
+          encodeURIComponent(data.token) +
+          "&widgetId=" +
+          encodeURIComponent(widgetId) +
+          "&lang=" +
+          encodeURIComponent(widgetLang);
         iframe.setAttribute("title", "ZedChat Support");
         iframe.setAttribute("scrolling", "no");
 

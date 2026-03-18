@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { AlertCircle, ChevronDown, MessageCircle, Send } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
+import { getWidgetStrings } from "@/lib/widget-i18n";
 
 /* ======================================================
    TYPES
@@ -105,9 +106,12 @@ function rgba(hex: string, alpha: number) {
 const EmbedPage = () => {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
+  const widgetId = searchParams.get("widgetId");
+  const widgetLang = searchParams.get("lang");
 
   const [metadata, setMetadata] = useState<ChatBotMetadata | null>(null);
   const [sections, setSections] = useState<Section[]>([]);
+  const [strings, setStrings] = useState(() => getWidgetStrings("fi"));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isOpen, setIsOpen] = useState(false);
@@ -189,38 +193,48 @@ const EmbedPage = () => {
 
   useEffect(() => {
     if (!token) {
-      setError("Istuntotunnus puuttuu");
+      setError(getWidgetStrings("fi").sessionTokenMissingError);
       setLoading(false);
       return;
     }
 
     const fetchConfig = async () => {
       try {
-        const res = await fetch(`/api/widget/config?token=${token}`);
+        const url = `/api/widget/config?token=${encodeURIComponent(
+          token
+        )}${widgetLang ? `&lang=${encodeURIComponent(widgetLang)}` : ""}${
+          widgetId ? `&widgetId=${encodeURIComponent(widgetId)}` : ""
+        }`;
+
+        const res = await fetch(url);
         if (!res.ok) throw new Error("Widgetin asetusten lataus epäonnistui");
 
         const data = await res.json();
+        const resolvedStrings = data.strings || getWidgetStrings("fi");
+        setStrings(resolvedStrings);
         setMetadata(data.metadata);
         setSections(data.sections || []);
 
         setMessages([
           {
             role: "assistant",
-            content: data.metadata.welcome_message || "Hei! Miten voin auttaa?",
+            content:
+              data.metadata?.welcome_message ||
+              resolvedStrings.welcomeFallback,
             isWelcome: true,
             section: null,
           },
         ]);
       } catch (err) {
         console.error(err);
-        setError("Chatin lataus epäonnistui. Yritä myöhemmin uudelleen.");
+        setError(getWidgetStrings("fi").loadWidgetError);
       } finally {
         setLoading(false);
       }
     };
 
     fetchConfig();
-  }, [token]);
+  }, [token, widgetId, widgetLang]);
 
   /* ======================================================
      SCROLL
@@ -274,7 +288,11 @@ const EmbedPage = () => {
       } else {
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: `Virhe: ${res.status}`, section: null },
+          {
+            role: "assistant",
+            content: `${strings.sendErrorPrefix} ${res.status}`,
+            section: null,
+          },
         ]);
       }
     } catch (err) {
@@ -297,9 +315,13 @@ const EmbedPage = () => {
 
     setTimeout(() => {
       setIsTyping(false);
+      const content = strings.sectionAssistantPromptTemplate.replace(
+        "{{section}}",
+        sectionName
+      );
       const aiMsg = {
         role: "assistant",
-        content: `Voit kysyä minulta mitä tahansa liittyen aiheeseen "${sectionName}"`,
+        content,
         section: sectionName,
       };
       setMessages((prev) => [...prev, aiMsg]);
@@ -402,7 +424,7 @@ const EmbedPage = () => {
       >
         <img
           src={AVATAR}
-          alt="Asiakaspalvelija"
+          alt={strings.avatarAlt}
           className="w-full h-full object-cover"
           draggable={false}
         />
@@ -472,10 +494,10 @@ const EmbedPage = () => {
           <Avatar size={34} withDot />
           <div className="leading-tight min-w-0">
             <h1 className="text-[13px] font-semibold text-zinc-900 truncate">
-              Asiakaspalvelu
+              {strings.chatbotTitle}
             </h1>
             <span className="text-[11px] font-medium text-emerald-600">
-              Puhut tekoälyn kanssa
+              {strings.chatbotSubtitle}
             </span>
           </div>
         </div>
@@ -483,7 +505,7 @@ const EmbedPage = () => {
         <button
           onClick={toggleOpen}
           className="shrink-0 p-2 rounded-xl transition-all text-zinc-500 hover:text-zinc-900 active:scale-[0.97]"
-          aria-label="Pienennä chat"
+          aria-label={strings.minimizeAriaLabel}
           style={{
             background: "rgba(255,255,255,.70)",
             border: "1px solid rgba(255,255,255,.78)",
@@ -660,7 +682,9 @@ const EmbedPage = () => {
               onKeyDown={handleKeyDown}
               disabled={!activeSection}
               placeholder={
-                activeSection ? "Kirjoita viestisi..." : "Valitse ensin aihe..."
+                activeSection
+                  ? strings.inputPlaceholder
+                  : strings.selectSectionPlaceholder
               }
               className={cn(
                 "min-h-[50px] max-h-[140px] w-full max-w-full",
@@ -680,6 +704,7 @@ const EmbedPage = () => {
             <Button
               size="icon"
               onClick={handleSend}
+              aria-label={strings.sendAriaLabel}
               disabled={!activeSection || !input.trim()}
               className={cn(
                 "absolute right-2 bottom-2 h-9 w-9 rounded-full transition-all",
@@ -710,7 +735,7 @@ const EmbedPage = () => {
             rel="noopener noreferrer"
             className="font-medium hover:text-zinc-500 transition-colors"
           >
-            Palvelun tarjoaa Zedchat.fi
+            {strings.serviceProviderText}
           </a>
         </div>
       </div>
