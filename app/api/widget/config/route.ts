@@ -34,13 +34,24 @@ export async function GET(req: Request) {
     }
 
     // Resolve effective language.
-    const [widgetRow] = await db
-      .select()
-      .from(widgets)
-      .where(eq(widgets.id, widgetId))
-      .limit(1);
+    // If the DB migration hasn't been applied yet (column missing), fall back to Finnish.
+    let dbLangRaw: string | null = null;
+    try {
+      const [widgetRow] = await db
+        .select()
+        .from(widgets)
+        .where(eq(widgets.id, widgetId))
+        .limit(1);
+      dbLangRaw = (widgetRow as any)?.language ?? null;
+    } catch (err) {
+      console.error(
+        "[Widget config] Failed to read widgets.language. Falling back to fi.",
+        err
+      );
+      dbLangRaw = null;
+    }
 
-    const dbLang = widgetRow?.language ?? "fi";
+    const dbLang = normalizeWidgetLang(dbLangRaw ?? "fi") ?? "fi";
     const normalizedLang = normalizeWidgetLang(langFromQuery);
     const lang = normalizedLang ?? dbLang;
     const strings = getWidgetStrings(lang);

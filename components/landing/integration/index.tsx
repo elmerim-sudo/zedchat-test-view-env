@@ -72,6 +72,11 @@ const Integration = () => {
                   &quot;b7885803-18ca-479b-baf6-c6b289e309a5&quot;
                 </span>
                 <br />
+                <span className="text-indigo-400">data-lang</span>=
+                <span className="text-emerald-400">
+                  &quot;fi&quot;
+                </span>
+                <br />
                 <span className="text-indigo-400">defer&gt;</span>
               </div>
               <div>

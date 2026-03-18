@@ -25,12 +25,21 @@ export async function GET() {
         .returning();
 
       // Ensure a matching widgets row exists so embed config can localize.
-      await db.insert(widgets).values({
-        id: newMetadata.id,
-        organization_id: user.organization_id!,
-        name: "Chatbot",
-        language: "fi",
-      });
+      try {
+        await db.insert(widgets).values({
+          id: newMetadata.id,
+          organization_id: user.organization_id!,
+          name: "Chatbot",
+          language: "fi",
+        });
+      } catch (err) {
+        // If migration hasn't been applied yet, the column may not exist.
+        await db.insert(widgets).values({
+          id: newMetadata.id,
+          organization_id: user.organization_id!,
+          name: "Chatbot",
+        });
+      }
 
       return NextResponse.json(
         { ...newMetadata, language: "fi" },
@@ -46,12 +55,20 @@ export async function GET() {
       .limit(1);
 
     if (!widgetRow) {
-      await db.insert(widgets).values({
-        id: existingMetadata.id,
-        organization_id: user.organization_id!,
-        name: "Chatbot",
-        language: "fi",
-      });
+      try {
+        await db.insert(widgets).values({
+          id: existingMetadata.id,
+          organization_id: user.organization_id!,
+          name: "Chatbot",
+          language: "fi",
+        });
+      } catch (err) {
+        await db.insert(widgets).values({
+          id: existingMetadata.id,
+          organization_id: user.organization_id!,
+          name: "Chatbot",
+        });
+      }
     }
 
     return NextResponse.json(

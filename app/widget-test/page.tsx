@@ -11,6 +11,7 @@ export default function WidgetTestPage() {
       <Script
         src="http://localhost:3000/widget.js"
         data-id="c269c44b-cd73-45a9-bc1e-5f5fa4b63f15"
+        data-lang="fi"
         strategy="afterInteractive"
       />
     </div>
