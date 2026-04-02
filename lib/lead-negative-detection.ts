@@ -11,6 +11,40 @@ function norm(text: string): string {
     .trim();
 }
 
+function normCompact(text: string): string {
+  return norm(text)
+    .replace(/\s+/g, "")
+    .replace(/([a-zåäö])\1+/gi, "$1");
+}
+
+function previousAssistantAskedAlignedConfiguredStep(previousAssistantText: string, nextQuestion: LeadQuestion): boolean {
+  const assistant = String(previousAssistantText || "").trim();
+  const label = String(nextQuestion?.label || "").trim();
+  if (!assistant || !label) return false;
+
+  const assistantNorm = norm(assistant);
+  const labelNorm = norm(label);
+  const assistantLoose = normCompact(assistant);
+  const labelLoose = normCompact(label);
+
+  if (labelNorm && assistantNorm.includes(labelNorm)) return true;
+  if (labelLoose && assistantLoose.includes(labelLoose)) return true;
+
+  if (
+    /[?？]/.test(assistant) &&
+    /^(haluaisitko|kiinnostaisiko|kiinostaako|onko|sopisiko|voisitko|would you like|are you interested|do you want|want to)\b/i.test(
+      labelNorm
+    ) &&
+    /\b(haluaisitko|kiinnostaisiko|kiinostaako|onko|sopisiko|voisitko|would you like|are you interested|do you want|want to|book|demo|inspection|quote|tarkastus|arvio|kartoitus)\b/i.test(
+      assistantNorm
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Clear "no" to the current configured lead step (demo ask, etc.) — not uncertainty ("en tiedä").
  * Used to pause strict flow instead of storing "en" as an answer and advancing.
@@ -64,5 +98,5 @@ export function userDeclinedCurrentLeadStep(params: {
   const prev = params.messages[params.messages.length - 2];
   if (prev?.role !== "assistant") return false;
 
-  return true;
+  return previousAssistantAskedAlignedConfiguredStep(String(prev.content || ""), next);
 }
