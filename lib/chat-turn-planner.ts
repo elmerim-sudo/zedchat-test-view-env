@@ -22,6 +22,17 @@ export type ChatTurnPlannerFinalReplySource =
   | "direct_answer_humanized"
   | "not_selected";
 
+export type ChatTurnAuthoritativeType =
+  | "greeting"
+  | "direct_answer"
+  | "clarification"
+  | "discovery"
+  | "configured_flow"
+  | "contact_capture"
+  | "persist_contact_now"
+  | "post_lead"
+  | "correction";
+
 export type ChatTurnPlannerInput = {
   lastUserText: string;
   previousAssistantText?: string;
@@ -71,6 +82,7 @@ export type ChatTurnPlannerInput = {
 
 export type ChatTurnPlan = {
   step: ChatTurnPlannerStep;
+  turnType: ChatTurnAuthoritativeType;
   reason: string;
   mustAnswerUserQuestionFirst: boolean;
   serviceDrilldownActive: boolean;
@@ -109,7 +121,7 @@ function wordCount(text: string): number {
 }
 
 export function isServiceListQuestion(text: string): boolean {
-  return /\b(mitä palvelu|mitä palveluita|mitä te tarjo|mitä teette|mitä te teette|mitä kaikkea te|mitä osa-alueita|mitä ratkaisuja|what services|what do you (offer|do)|what exactly do you do|what do you do|what areas|what solutions)\b/i.test(
+  return /\b(mitä palvelu|mitä palveluita|mitä te tarjo|mitä teette|mitä te teette|teettekö muuta|teetteko muuta|mitä muuta te|mitä kaikkea te|mitä osa-alueita|mitä ratkaisuja|what services|what do you (offer|do)|what exactly do you do|what do you do|do you do anything else|do you offer anything else|what areas|what solutions)\b/i.test(
     String(text || "")
   );
 }
@@ -221,6 +233,7 @@ export function shouldStayInServiceDrilldown(input: ChatTurnPlannerInput): {
 
 function basePlan(params: {
   step: ChatTurnPlannerStep;
+  turnType: ChatTurnAuthoritativeType;
   reason: string;
   serviceDrilldownActive?: boolean;
   configuredFlowAllowed?: boolean;
@@ -241,6 +254,7 @@ function basePlan(params: {
 }): ChatTurnPlan {
   return {
     step: params.step,
+    turnType: params.turnType,
     reason: params.reason,
     mustAnswerUserQuestionFirst: Boolean(params.directAnswerFirst),
     serviceDrilldownActive: Boolean(params.serviceDrilldownActive),
@@ -336,7 +350,7 @@ export function computeOutcomeReadinessScore(input: {
 export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   const serviceDrilldown = shouldEnterServiceDrilldown(input);
   const hasNextConfiguredQuestion = Boolean(String(input.nextConfiguredQuestionId || "").trim());
-  const configuredChainActuallyComplete = input.configuredQuestionsComplete && !hasNextConfiguredQuestion;
+  const configuredChainActuallyComplete = !hasNextConfiguredQuestion && input.configuredQuestionsComplete;
   const promotionDecision = computeOutcomeReadinessScore({
     userTurnCount: input.userTurnCount,
     substantiveUserTurnCount: input.substantiveUserTurnCount,
@@ -392,16 +406,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   const configuredFlowActuallyAllowed =
     hasNextConfiguredQuestion &&
     input.configuredFlowActive &&
-    (!serviceDrilldown.active || promotionDecision.ready) &&
-    !input.pendingDiscoveryFollowUpBlocksOutcome &&
-    !input.humanDiscoveryBridgeBlock &&
-    !singleSignalOutcomeBlock &&
-    (readinessBySignal ||
-      readinessByConversation ||
-      promotionDecision.ready ||
-      input.storedValidConfiguredAnswerThisTurn ||
-      Boolean(input.currentLeadQuestionId) ||
-      input.awaitingLeadContactCapture);
+    !input.directAnswerFirstActive;
   const outcomeAllowed =
     (!serviceDrilldown.active || promotionDecision.ready) &&
     !input.directAnswerFirstActive &&
@@ -419,6 +424,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.correctionReplyReady) {
     return basePlan({
       step: "correction",
+      turnType: "correction",
       reason: "correction_reply_ready",
       structuredPrefillAllowed: structuredPrefillAllowedBase,
       finalReplySource: "correction",
@@ -428,6 +434,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.postLeadReplyReady) {
     return basePlan({
       step: "post_lead",
+      turnType: "post_lead",
       reason: "post_lead_reply_ready",
       structuredPrefillAllowed: structuredPrefillAllowedBase,
       finalReplySource: "post_lead",
@@ -437,6 +444,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.canPersistContactNow && input.validContactDetected) {
     return basePlan({
       step: "persist_contact_now",
+      turnType: "persist_contact_now",
       reason: "valid_contact_detected",
       shouldPersistNow: true,
       contactCaptureAllowed: true,
@@ -448,11 +456,23 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.directAnswerFirstActive) {
     return basePlan({
       step: "direct_answer_then_discovery",
+      turnType: "direct_answer",
       reason: "direct_answer_first",
       directAnswerFirst: true,
-      mustAskFollowUp: !configuredFlowActuallyAllowed && !input.awaitingLeadContactCapture,
+      mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
       finalReplySource: "direct_answer_humanized",
+    });
+  }
+
+  if (input.confusionRecoveryActive) {
+    return basePlan({
+      step: "correction",
+      turnType: "clarification",
+      reason: "clarification_requested",
+      mustAskFollowUp: true,
+      structuredPrefillAllowed: structuredPrefillAllowedBase,
+      finalReplySource: "humanized_discovery",
     });
   }
 
@@ -466,6 +486,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   ) {
     return basePlan({
       step: "contact_capture",
+      turnType: "contact_capture",
       reason: "contact_capture_requested",
       contactCaptureAllowed: true,
       shouldAskContactCapture: true,
@@ -477,6 +498,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (configuredFlowActuallyAllowed) {
     return basePlan({
       step: "configured_flow",
+      turnType: "configured_flow",
       reason: "configured_flow_active",
       configuredFlowAllowed: true,
       configuredPromptAllowed: true,
@@ -492,6 +514,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (serviceDrilldown.active) {
     return basePlan({
       step: "service_drilldown",
+      turnType: "discovery",
       reason: serviceDrilldown.reason,
       serviceDrilldownActive: true,
       mustAskFollowUp: true,
@@ -504,6 +527,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.humanDiscoveryBridgeBlock) {
     return basePlan({
       step: "discovery",
+      turnType: "discovery",
       reason: "single_pain_signal_needs_bridge",
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
@@ -514,6 +538,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.pendingDiscoveryFollowUpBlocksOutcome) {
     return basePlan({
       step: "discovery",
+      turnType: "discovery",
       reason: "pending_follow_up_just_answered",
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
@@ -524,6 +549,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (singleSignalOutcomeBlock) {
     return basePlan({
       step: "discovery",
+      turnType: "discovery",
       reason: `single_signal_guard_${singleSignalOutcomeReason}`,
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
@@ -534,6 +560,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (outcomeAllowed) {
     return basePlan({
       step: "outcome",
+      turnType: "discovery",
       reason:
         input.acceptedPreviousOutcomeOffer || input.explicitLeadInterest || input.explicitContactOrDemo
           ? "explicit_lead_signal"
@@ -548,6 +575,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   if (input.greetingModeActive) {
     return basePlan({
       step: "greeting",
+      turnType: "greeting",
       reason: "greeting_mode",
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
@@ -557,6 +585,7 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
 
   return basePlan({
     step: "discovery",
+    turnType: "discovery",
     reason: input.pureInfoModeActive ? "pure_info_discovery" : "discovery_fallback",
     mustAskFollowUp: true,
     structuredPrefillAllowed: structuredPrefillAllowedBase,

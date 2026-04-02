@@ -164,6 +164,7 @@ const EmbedPage = () => {
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
+  const inFlightTurnKeyRef = useRef<string | null>(null);
   const trackCtaClick = (input: {
     conversationId: string;
     chatbotId: string;
@@ -373,16 +374,38 @@ const EmbedPage = () => {
   ====================================================== */
 
   const handleSend = async () => {
-    if (!input.trim() || !token) return;
+    const trimmedInput = input.trim();
+    const userTurnCount = messages.filter((msg) => msg.role === "user").length + 1;
+    const turnKey = `${activeSection || "none"}|${trimmedInput}|${userTurnCount}`;
+    const latestConversationId =
+      [...messages].reverse().find((msg) => typeof msg.conversation_id === "string" && msg.conversation_id.trim())?.conversation_id || null;
+    if (!trimmedInput || !token || isTyping || inFlightTurnKeyRef.current === turnKey) {
+      if (process.env.NODE_ENV !== "production" && trimmedInput) {
+        console.log(
+          "[CHAT_429_DEBUG]",
+          JSON.stringify({
+            source: "duplicate_request",
+            sessionId: latestConversationId,
+            widgetId,
+            turnHash: turnKey,
+            userTurnCount,
+            lastUserTextPreview: trimmedInput.slice(0, 160),
+            sameTurnAlreadyProcessed: true,
+          })
+        );
+      }
+      return;
+    }
 
     const currentSection = sections.find((s) => s.name === activeSection);
     const sourceIds = currentSection?.source_ids || [];
 
     const userMsg: EmbedChatMessage = {
       role: "user",
-      content: input,
+      content: trimmedInput,
       section: activeSection,
     };
+    inFlightTurnKeyRef.current = turnKey;
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsTyping(true);
@@ -438,18 +461,42 @@ const EmbedPage = () => {
           },
         ]);
       } else {
+        const locale = normalizeWidgetLang(widgetLang) || "fi";
+        if (process.env.NODE_ENV !== "production" && res.status === 429) {
+          console.log(
+            "[CHAT_429_DEBUG]",
+            JSON.stringify({
+              source: parsedError?.source || "route_limit",
+              sessionId: latestConversationId,
+              widgetId,
+              turnHash: turnKey,
+              userTurnCount,
+              lastUserTextPreview: trimmedInput.slice(0, 160),
+              sameTurnAlreadyProcessed: false,
+            })
+          );
+        }
         const devReason =
           process.env.NODE_ENV !== "production"
             ? (parsedError?.reason || parsedError?.error || "").toString().trim()
             : "";
+        const friendly429 =
+          typeof parsedError?.error === "string" && parsedError.error.trim()
+            ? parsedError.error.trim()
+            : locale === "fi"
+            ? "Viestejä tuli nyt vähän liian nopeasti. Kokeile hetken päästä uudelleen."
+            : "Messages came in a bit too fast. Please try again in a moment.";
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
             content:
+              res.status === 429
+                ? friendly429
+                : (
               devReason && res.status === 403
                 ? `${strings.sendErrorPrefix} ${res.status} - ${devReason}`
-                : `${strings.sendErrorPrefix} ${res.status}`,
+                : `${strings.sendErrorPrefix} ${res.status}`),
             section: null,
           },
         ]);
@@ -457,6 +504,9 @@ const EmbedPage = () => {
     } catch (err) {
       console.error(err);
     } finally {
+      if (inFlightTurnKeyRef.current === turnKey) {
+        inFlightTurnKeyRef.current = null;
+      }
       setIsTyping(false);
     }
   };
@@ -905,7 +955,7 @@ const EmbedPage = () => {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={!activeSection}
+              disabled={!activeSection || isTyping}
               placeholder={
                 activeSection
                   ? strings.inputPlaceholder
@@ -930,15 +980,15 @@ const EmbedPage = () => {
               size="icon"
               onClick={handleSend}
               aria-label={strings.sendAriaLabel}
-              disabled={!activeSection || !input.trim()}
+              disabled={!activeSection || !input.trim() || isTyping}
               className={cn(
                 "absolute right-2 bottom-2 h-9 w-9 rounded-full transition-all",
-                !activeSection || !input.trim()
+                !activeSection || !input.trim() || isTyping
                   ? "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                   : "text-white hover:scale-[1.03] active:scale-[0.97]"
               )}
               style={
-                activeSection && input.trim()
+                activeSection && input.trim() && !isTyping
                   ? {
                       background: `linear-gradient(135deg, ${g1}, ${g2})`,
                       color: "white",
