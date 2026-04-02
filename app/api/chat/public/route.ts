@@ -638,7 +638,7 @@ function shouldAskOutcomeAfterOpening(params: {
   if (leadCaptured) return false;
   if (greetingModeActive || pureInfoModeActive || socialWellbeingTurn) return false;
   if (explicitContactOrDemo || explicitLeadInterest) return true;
-  if (substantiveUserTurnCount < 2 || substantiveUserTurnCount > 5 || userTurnCount > 7) return false;
+  if (substantiveUserTurnCount < 3 || substantiveUserTurnCount > 7 || userTurnCount > 9) return false;
   if (isClarificationOrInterruption(lastUserText)) return false;
   if (!hasRealBusinessSignal(lastUserText, turnIntent)) return false;
   return known.goalKnown || known.currentFlowKnown || known.painImpactKnown || known.volumeKnown;
@@ -1693,18 +1693,33 @@ export async function POST(req: Request) {
     socialWellbeingTurn,
   });
 
+  const shouldOfferOutcomeNow = shouldAskOutcomeAfterOpening({
+    productType,
+    turnIntent: turnIntent as ChatTurnIntent,
+    userTurnCount,
+    substantiveUserTurnCount,
+    known: discoveryKnown,
+    lastUserText,
+    greetingModeActive,
+    pureInfoModeActive,
+    explicitContactOrDemo: explicitContactOrDemoRequest(lastUserText),
+    explicitLeadInterest,
+    leadCaptured: Boolean(salesMemory.leadCaptured),
+    socialWellbeingTurn,
+  });
+
   const shouldUnlockLeadFlow =
     salesOutcomeConfig.mode === "lead" &&
     gateActive &&
     !salesMemory.leadCaptured &&
-    !salesMemory.leadQuestionFlowPaused &&
     !socialWellbeingTurn &&
     (outcomeReadiness.ready || userAcceptedPreviousOutcomeOffer(lastUserText, previousAssistantText)) &&
     (
       explicitLeadInterest ||
       meaningfulLeadInterest ||
       explicitContactOrDemoRequest(lastUserText) ||
-      userAcceptedPreviousOutcomeOffer(lastUserText, previousAssistantText)
+      userAcceptedPreviousOutcomeOffer(lastUserText, previousAssistantText) ||
+      shouldOfferOutcomeNow
     );
 
   if (lastMessage?.role === "user") {
@@ -2004,7 +2019,8 @@ export async function POST(req: Request) {
         explicitLeadInterest ||
         meaningfulLeadInterest ||
         explicitContactOrDemoRequest(lastUserText) ||
-        Boolean(salesMemory.leadQuestionFlowUnlocked));
+        Boolean(salesMemory.leadQuestionFlowUnlocked) ||
+        shouldOfferOutcomeNow);
     const deterministicQuestionAllowed =
       (shouldStartConfiguredFlowNow ||
         Boolean(salesMemory.currentLeadQuestionId) ||
@@ -2033,21 +2049,6 @@ export async function POST(req: Request) {
   const discoveryFocus = applyDiscoveryGuardWithMemory({
     initialFocus: inferDiscoveryFocus({ messages, lastUserText, productType, turnIntent }).focus,
     memory: salesMemory,
-  });
-
-  const shouldOfferOutcomeNow = shouldAskOutcomeAfterOpening({
-    productType,
-    turnIntent: turnIntent as ChatTurnIntent,
-    userTurnCount,
-    substantiveUserTurnCount,
-    known: inferDiscoveryFocus({ messages, lastUserText, productType, turnIntent }).known,
-    lastUserText,
-    greetingModeActive,
-    pureInfoModeActive,
-    explicitContactOrDemo: explicitContactOrDemoRequest(lastUserText),
-    explicitLeadInterest,
-    leadCaptured: Boolean(salesMemory.leadCaptured),
-    socialWellbeingTurn,
   });
 
   let reply = String(presetAssistantReply || "").trim();
@@ -2081,7 +2082,7 @@ export async function POST(req: Request) {
       discoveryFocus,
       salesOutcomeMode: salesOutcomeConfig.mode,
       socialWellbeingTurn,
-      forbidOutcome: (salesOutcomeConfig.mode === "lead" && gateActive) || !shouldOfferOutcomeNow || socialWellbeingTurn || mustAskContactCaptureNow,
+      forbidOutcome: !shouldOfferOutcomeNow || socialWellbeingTurn || mustAskContactCaptureNow,
       forbidBookingLanguage: salesOutcomeConfig.mode === "lead" && !salesMemory.leadCaptured,
       mustAskFollowUp,
       configuredLeadQuestionGuard,
