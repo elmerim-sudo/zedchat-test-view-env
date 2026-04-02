@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
   if (!pendingEmail || !pendingEmail.includes("@")) {
     return NextResponse.json(
-      { error: "Onboarding istunto puuttuu. Kirjaudu uudestaan." },
+      { error: "Onboarding session missing. Please sign in again." },
       { status: 401 }
     );
   }
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
 
   if (!rows?.length) {
     return NextResponse.json(
-      { error: "Käyttäjää ei löydy. Pyydä ylläpitoa lisäämään käyttäjä." },
+      { error: "User not found. Ask admin to add the user." },
       { status: 403 }
     );
   }
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
 
   if (!organizationId) {
     return NextResponse.json(
-      { error: "Organisaatio puuttuu käyttäjältä. Pyydä ylläpitoa korjaamaan." },
+      { error: "Organization missing for user. Ask admin to fix." },
       { status: 403 }
     );
   }

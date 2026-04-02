@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { scalekit } from "@/lib/scalekit";
+import { isDashboardLocale, LOCALE_COOKIE } from "@/lib/i18n/config";
 import { neon } from "@neondatabase/serverless";
 
 export const runtime = "nodejs";
@@ -142,6 +143,26 @@ export async function GET(req: Request) {
         : "/dashboard";
 
     const res = NextResponse.redirect(`${appUrl}${safeRedirect}`);
+
+    const zedLocaleRaw = parseCookieValue(cookieHeader, LOCALE_COOKIE);
+    const oauthLocale = isDashboardLocale(zedLocaleRaw) ? zedLocaleRaw : null;
+    if (oauthLocale) {
+      await sql`
+        ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "dashboard_locale" text;
+      `;
+      await sql`
+        update "user"
+        set dashboard_locale = ${oauthLocale}
+        where email = ${email}
+          and dashboard_locale is null
+      `;
+      res.cookies.set(LOCALE_COOKIE, oauthLocale, {
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+      });
+    }
 
     // siivoa temp-cookiet
     res.cookies.set("oauth_state", "", {

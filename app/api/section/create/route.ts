@@ -1,12 +1,16 @@
 import { db } from "@/db/client";
 import { sections } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
+import {
+  ensureOrganizationColumns,
+  resolveActiveOrganizationContext,
+} from "@/lib/organization-context";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await isAuthorized();
-    if (!user) {
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -30,7 +34,8 @@ export async function POST(req: NextRequest) {
     }
 
     const section = await db.insert(sections).values({
-      user_email: user.email,
+      user_email: orgCtx.userEmail,
+      organization_id: orgCtx.activeOrganizationId,
       name,
       description,
       source_ids: sourceIds,

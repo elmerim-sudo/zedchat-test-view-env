@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { scalekit } from "@/lib/scalekit";
+import { checkRateLimit, getClientIpFromHeaders } from "@/lib/security/rate-limit";
+import { z } from "zod";
 
 export const runtime = "nodejs";
 
@@ -11,13 +13,33 @@ function pick(obj: any, paths: string[]) {
   return undefined;
 }
 
+const passwordlessSendSchema = z.object({
+  email: z.string().trim().email(),
+});
+
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const email = String(body?.email || "").trim();
-
-    if (!email || !email.includes("@")) {
-      return NextResponse.json({ error: "Virheellinen sähköposti" }, { status: 400 });
+    const rawBody = await req.json().catch(() => null);
+    const parsed = passwordlessSendSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid email" }, { status: 400 });
+    }
+    const email = parsed.data.email;
+    const ip = getClientIpFromHeaders(req.headers);
+    const limiter = checkRateLimit({
+      scope: "auth-passwordless-send",
+      key: `${ip}:${email.toLowerCase()}`,
+      limit: 5,
+      windowMs: 60_000,
+    });
+    if (!limiter.ok) {
+      return NextResponse.json(
+        { error: "Too many requests" },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limiter.retryAfterSec) },
+        }
+      );
     }
 
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -47,11 +69,10 @@ export async function POST(req: Request) {
     ]);
 
     if (!authRequestId) {
-      console.log("[PASSWORDLESS SEND RAW]", JSON.stringify(raw, null, 2));
+      console.error("[PASSWORDLESS SEND] Missing authRequestId in provider response");
       return NextResponse.json(
         {
-          error: "authRequestId puuttuu Scalekit vastauksesta",
-          keys: Object.keys(raw || {}),
+          error: "Send failed",
         },
         { status: 500 }
       );
@@ -63,10 +84,7 @@ export async function POST(req: Request) {
       passwordlessType: passwordlessType || null,
     });
   } catch (err: any) {
-    console.error("[PASSWORDLESS SEND ERROR]", err?.message || err, err?.stack);
-    return NextResponse.json(
-      { error: "Send failed", message: err?.message || String(err) },
-      { status: 500 }
-    );
+    console.error("[PASSWORDLESS SEND ERROR]", err);
+    return NextResponse.json({ error: "Something went wrong" }, { status: 500 });
   }
 }

@@ -1,28 +1,34 @@
+"use client";
+
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import { Button } from "@/components/ui/button";
-import { File, Globe, Upload } from "lucide-react";
+import { File, FileText, Upload } from "lucide-react";
 
 const QuickActions = ({
   onOpenModal,
 }: {
   onOpenModal: (tab: string) => void;
 }) => {
+  const { dictionary: d } = useDashboardI18n();
+  const kb = d.dashboard.knowledgeBase;
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
       <Button
         variant="outline"
         className="h-auto py-8 px-6 flex flex-col items-center justify-center gap-4 border-white/5 bg-[#0A0A0E] hover:bg-white/2 hover:border-indigo-500/30 transition-all hover:text-white group whitespace-normal"
-        onClick={() => onOpenModal("website")}
+        onClick={() => onOpenModal("pdf")}
       >
         <div className="p-3 rounded-full bg-indigo-500/10 border border-indigo-500/20 group-hover:bg-indigo-500/20 transition-colors">
-          <Globe className="w-6 h-6 text-indigo-400" />
+          <FileText className="w-6 h-6 text-indigo-400" />
         </div>
         <div className="space-y-1.5 text-center w-full">
           <span className="text-sm font-medium block whitespace-normal">
-            Lisää verkkosivusto
+            {kb.quickPdfTitle}
           </span>
           <p className="text-xs text-zinc-500 font-normal leading-relaxed whitespace-normal wrap-break-word">
-            Skannaa verkkosivustosi tai yksittäiset sivut, jotta tietopohja pysyy automaattisesti ajan tasalla.
+            {kb.quickPdfBody}
           </p>
+          <p className="text-[11px] text-indigo-300/80">{kb.quickPdfHint}</p>
         </div>
       </Button>
       <Button
@@ -35,11 +41,10 @@ const QuickActions = ({
         </div>
         <div className="space-y-1.5 text-center w-full">
           <span className="text-sm font-medium block whitespace-normal">
-            Lataa tiedosto
+            {kb.quickUploadTitle}
           </span>
           <p className="text-xs text-zinc-500 font-normal leading-relaxed whitespace-normal wrap-break-word">
-            Lataa CSV-tiedostot, jotta voit kouluttaa avustajasi olemassa olevilla
-            asiakirjoilla.
+            {kb.quickUploadBody}
           </p>
         </div>
       </Button>
@@ -53,9 +58,9 @@ const QuickActions = ({
                     <File className="w-6 h-6 text-zinc-400" />
                 </div>
                 <div className="space-y-1.5 text-center w-full">
-                    <span className="text-sm font-medium block whitespace-normal">Manuaalinen teksti</span>
+                    <span className="text-sm font-medium block whitespace-normal">{kb.quickManualTitle}</span>
                     <p className="text-xs text-zinc-500 font-normal leading-relaxed whitespace-normal wrap-break-word">
-                        Kopioi ja liitä usein kysytyt kysymykset, muistiinpanot, hinnasto tai käytännöt suoraan editoriin nopeita päivityksiä varten.
+                        {kb.quickManualBody}
                     </p>
                 </div>
             </Button>

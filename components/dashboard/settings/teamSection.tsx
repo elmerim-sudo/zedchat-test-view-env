@@ -54,7 +54,7 @@ const TeamSection = () => {
         setTeam(data.team);
       }
     } catch (error) {
-      console.log(error, "Tiimin jäsenten hakuvirhe");
+      console.log(error, "Team fetch error");
     } finally {
       setIsLoading(false);
     }
@@ -78,7 +78,7 @@ const TeamSection = () => {
         fetchTeam();
       }
     } catch (error) {
-      console.error("Jäsenen lisäys epäonnistui:", error);
+      console.error("Failed to add member:", error);
     } finally {
       setIsAdding(false);
     }
@@ -89,34 +89,34 @@ const TeamSection = () => {
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
           <CardTitle className="text-base font-medium text-white">
-            Tiimin jäsenet
+            Team members
           </CardTitle>
           <CardDescription>
-            Hallitse tiimiäsi ja heidän käyttöoikeuksiaan.
+            Manage your team and their permissions.
           </CardDescription>
         </div>
         <Dialog open={openDialog} onOpenChange={setOpenDialog}>
           <DialogTrigger asChild>
             <Button size="sm" className="bg-white text-black hover:bg-zinc-200">
               <Plus className="w-4 h-4 mr-2" />
-              Lisää jäsen
+              Add member
             </Button>
           </DialogTrigger>
           <DialogContent className="bg-[#0E0E12] border-white/10 text-white sm:max-w-106.25">
             <DialogHeader>
-              <DialogTitle>Lisää tiimin jäsen</DialogTitle>
+              <DialogTitle>Add team member</DialogTitle>
               <DialogDescription className="text-zinc-400">
-                Lisää uusi jäsen organisaatioosi. Hän lisätään heti.
+                Add a new member to your organization. They will be added immediately.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
               <div className="grid gap-2">
                 <Label htmlFor="name" className="text-zinc-300">
-                  Nimi
+                  Name
                 </Label>
                 <Input
                   id="name"
-                  placeholder="Matti Meikäläinen"
+                  placeholder="John Doe"
                   value={newMemberName}
                   onChange={(e) => setNewMemberName(e.target.value)}
                   className="bg-white/5 border-white/10 text-white"
@@ -124,7 +124,7 @@ const TeamSection = () => {
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="email" className="text-zinc-300">
-                  Sähköposti
+                  Email
                 </Label>
                 <Input
                   id="email"
@@ -140,14 +140,14 @@ const TeamSection = () => {
                   onClick={() => setOpenDialog(false)}
                   className="border-white/10 text-zinc-300 bg-white/5 hover:bg-white/10 hover:text-white"
                 >
-                  Peruuta
+                  Cancel
                 </Button>
                 <Button
                   onClick={handleAddMember}
                   disabled={isAdding}
                   className="bg-white text-black hover:bg-zinc-200"
                 >
-                  {isAdding ? "Lisätään..." : "Lisää jäsen"}
+                  {isAdding ? "Adding..." : "Add member"}
                 </Button>
               </DialogFooter>
             </div>
@@ -158,11 +158,11 @@ const TeamSection = () => {
         <div className="space-y-4">
           {isLoading ? (
             <div className="text-center py-4 text-zinc-500 text-sm">
-              Ladataan tiimiä...
+              Loading team...
             </div>
           ) : team.length === 0 ? (
             <div className="text-center py-4 text-zinc-500 text-sm">
-              Tiimin jäseniä ei löytynyt.
+              No team members found.
             </div>
           ) : (
             <div className="grid gap-4">
@@ -174,13 +174,13 @@ const TeamSection = () => {
                   <div className="flex items-center gap-3">
                     <Avatar className="h-9 w-9 border border-white/10">
                       <AvatarFallback className="bg-zinc-800 text-zinc-400">
-                        {member.name?.slice(0, 2).toUpperCase() || "TUN"}
+                        {member.name?.slice(0, 2).toUpperCase() || "??"}
                       </AvatarFallback>
                     </Avatar>
                     <div>
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium text-white">
-                          {member.name || "Tuntematon"}
+                          {member.name || "Unknown"}
                         </p>
                         <Badge
                           variant="secondary"
@@ -192,10 +192,10 @@ const TeamSection = () => {
                           )}
                         >
                           {member.status === "active"
-                            ? "Aktiivinen"
+                            ? "Active"
                             : member.status === "pending"
-                            ? "Odottaa"
-                            : member.status || "Tuntematon"}
+                            ? "Pending"
+                            : member.status || "Unknown"}
                         </Badge>
                       </div>
                       <p className="text-xs text-zinc-500">
@@ -209,10 +209,10 @@ const TeamSection = () => {
                       className="bg-white/5 capitalize text-zinc-400 hover:bg-white/10 border-white/5 mx-1"
                     >
                       {member.role === "admin"
-                        ? "Ylläpitäjä"
+                        ? "Admin"
                         : member.role === "member"
-                        ? "Jäsen"
-                        : member.role || "Ei määritelty"}
+                        ? "Member"
+                        : member.role || "Not set"}
                     </Badge>
                   </div>
                 </div>

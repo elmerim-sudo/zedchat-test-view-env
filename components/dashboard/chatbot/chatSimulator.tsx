@@ -2,6 +2,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DEFAULT_BRANDING_TEXT,
+  DEFAULT_BRANDING_URL,
+} from "@/lib/widget-branding";
 import { cn } from "@/lib/utils";
 import { Bot, RefreshCw, Send, User } from "lucide-react";
 import React, { RefObject } from "react";
@@ -19,6 +23,11 @@ interface ChatSimulatorProps {
   isTyping: boolean;
   handleReset: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
+  brandingEnabled?: boolean;
+  brandingText?: string;
+  brandingUrl?: string;
+  brandingOpenInNewTab?: boolean;
+  botAvatarUrl?: string | null;
 }
 
 const ChatSimulator = ({
@@ -34,14 +43,34 @@ const ChatSimulator = ({
   isTyping,
   handleReset,
   scrollRef,
+  brandingEnabled = true,
+  brandingText = DEFAULT_BRANDING_TEXT,
+  brandingUrl = DEFAULT_BRANDING_URL,
+  brandingOpenInNewTab = true,
+  botAvatarUrl = null,
 }: ChatSimulatorProps) => {
+  const AssistantAvatar = () => (
+    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border border-white/5 bg-zinc-900 overflow-hidden">
+      {botAvatarUrl ? (
+        <img
+          src={botAvatarUrl}
+          alt="Bot avatar"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <Bot className="w-4 h-4 text-white" />
+      )}
+    </div>
+  );
+
   return (
     <Card className="flex-1 flex flex-col border-white/5 bg-[#0A0A0E] overflow-hidden relative shadow-2xl">
       <div className="h-14 border-b border-white/5 flex items-center justify-between px-6 bg-[#0E0E12]">
         <div className="flex items-center gap-2">
+          <AssistantAvatar />
           <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
           <span className="text-sm font-medium text-zinc-300">
-            Testausympäristö
+            Test environment
           </span>
         </div>
         <Button
@@ -51,7 +80,7 @@ const ChatSimulator = ({
           className="h-8 text-zinc-500 hover:text-white hover:bg-white/10"
         >
           <RefreshCw className="w-3.5 h-3.5 mr-2" />
-          Palauta
+          Reset
         </Button>
       </div>
 
@@ -83,7 +112,19 @@ const ChatSimulator = ({
                   {msg.role === "user" ? (
                     <User className="w-4 h-4 text-zinc-400" />
                   ) : (
-                    <Bot className="w-4 h-4 text-white" />
+                    <div className="w-full h-full rounded-full overflow-hidden">
+                      {botAvatarUrl ? (
+                        <img
+                          src={botAvatarUrl}
+                          alt="Bot avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <Bot className="w-4 h-4 text-white" />
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -124,7 +165,19 @@ const ChatSimulator = ({
                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border border-white/5"
                   style={{ backgroundColor: primaryColor }}
                 >
-                  <Bot className="w-4 h-4 text-white" />
+                  <div className="w-full h-full rounded-full overflow-hidden">
+                    {botAvatarUrl ? (
+                      <img
+                        src={botAvatarUrl}
+                        alt="Bot avatar"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <Bot className="w-4 h-4 text-white" />
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="p-4 rounded-2xl bg-white text-zinc-900 rounded-tl-sm shadow-sm flex items-end gap-1">
                   <div className="w-1.5 h-1.5 bg-zinc-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
@@ -147,8 +200,8 @@ const ChatSimulator = ({
             disabled={!activeSection}
             placeholder={
               activeSection
-                ? "Kirjoita viestisi..."
-                : "Valitse yllä oleva kategoria aloittaaksesi..."
+                ? "Type your message..."
+                : "Select a category above to get started..."
             }
             className="min-h-12.5 max-h-37.5 pr-12 outline-none text-white bg-zinc-900/50 border-white/10 resize-none rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
           />
@@ -169,6 +222,18 @@ const ChatSimulator = ({
             <Send className="w-4 h-4" />
           </Button>
         </div>
+        {brandingEnabled && (
+          <div className="mt-2 text-center text-[10.5px] text-zinc-500">
+            <a
+              href={brandingUrl || DEFAULT_BRANDING_URL}
+              target={brandingOpenInNewTab ? "_blank" : undefined}
+              rel={brandingOpenInNewTab ? "noopener noreferrer" : undefined}
+              className="font-medium hover:text-zinc-300 transition-colors"
+            >
+              {brandingText || DEFAULT_BRANDING_TEXT}
+            </a>
+          </div>
+        )}
       </div>
     </Card>
   );

@@ -1,8 +1,12 @@
 import OpenAI from "openai";
 import https from "https";
+import { assertCriticalServerEnv } from "@/lib/security/critical-env";
+
+assertCriticalServerEnv();
 
 const agent = new https.Agent({
-  rejectUnauthorized: false, // For development - set to true in production
+  // Keep strict TLS verification in production.
+  rejectUnauthorized: process.env.NODE_ENV === "production",
 });
 
 const customFetch = (url: RequestInfo | URL, init?: RequestInit) => {
@@ -19,6 +23,9 @@ export const openai = new OpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
 });
 
+const KNOWLEDGE_SUMMARY_SYSTEM = `You summarize source text for internal storage.
+Output in the same language as the input. Be factual and concise. Do not add sales tone or claims not in the source.`;
+
 export async function summarizeMarkdown(markdown: string) {
   try {
     const completion = await openai.chat.completions.create({
@@ -28,24 +35,7 @@ export async function summarizeMarkdown(markdown: string) {
       messages: [
         {
           role: "system",
-          content: `
-You are a data summarization engine for an AI chatbot.
-
-Your task:
-- Convert the input website markdown or text or csv files data into a CLEAN, DENSE SUMMARY for LLM context usage.
-
-STRICT RULES:
-- Output ONLY plain text (no markdown, no bullet points, no headings).
-- Write as ONE continuous paragraph.
-- Remove navigation, menus, buttons, CTAs, pricing tables, sponsors, ads, testimonials, community chats, UI labels, emojis, and decorative content.
-- Remove repetition and marketing language.
-- Keep ONLY factual, informational content that helps answer customer support questions.
-- Do NOT copy sentences verbatim unless absolutely necessary.
-- Compress aggressively while preserving meaning.
-- The final output MUST be under 2000 words.
-
-The result will be stored as long-term context for a chatbot.
-`,
+          content: KNOWLEDGE_SUMMARY_SYSTEM,
         },
         {
           role: "user",
@@ -61,6 +51,9 @@ The result will be stored as long-term context for a chatbot.
   }
 }
 
+const CONVERSATION_SUMMARY_SYSTEM = `You compress a chat transcript into a short factual summary for internal context.
+Preserve language (Finnish stays Finnish). No persona, no sales pitch. Focus on decisions, questions asked, and facts stated.`;
+
 export async function summarizeConversation(messages: any[]) {
   try {
     const completion = await openai.chat.completions.create({
@@ -70,8 +63,7 @@ export async function summarizeConversation(messages: any[]) {
       messages: [
         {
           role: "system",
-          content:
-            "Summarize the following conversation history into a concise paragraph, preserving key details and user intent.The final output MUST be under 2000 words.",
+          content: CONVERSATION_SUMMARY_SYSTEM,
         },
         ...messages,
       ],

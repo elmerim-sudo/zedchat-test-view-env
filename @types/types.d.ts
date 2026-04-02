@@ -1,4 +1,4 @@
-type SourceType = "website" | "docs" | "upload" | "text";
+type SourceType = "website" | "docs" | "upload" | "text" | "pdf";
 type SourceStatus = "active" | "training" | "error" | "excluded";
 type SectionStatus = "active" | "draft" | "disabled";
 type Tone = "strict" | "neutral" | "friendly" | "empathetic";

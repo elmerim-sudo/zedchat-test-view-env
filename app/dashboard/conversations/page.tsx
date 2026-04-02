@@ -1,8 +1,12 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import { PremiumFeatureOverlay } from "@/modules/billing/ui/components/PremiumFeatureOverlay";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isActiveWorkspacePro, type WorkspaceBillingState } from "@/lib/billing-access";
+import { logBillingTrace } from "@/lib/billing-trace";
+import { safeReadResponseJson } from "@/lib/fetch-json";
 import { cn } from "@/lib/utils";
 import {
   Loader2,
@@ -30,30 +34,101 @@ interface Message {
 const BRAND = "#7758f6";
 
 const ConversationPage = () => {
+  const { dictionary: d } = useDashboardI18n();
+  const cv = d.dashboard.conversations;
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentMessages, setCurrentMessages] = useState<Message[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [replyContent, setReplyContent] = useState("");
   const [isSending, setIsSending] = useState(false);
-  const [plan, setPlan] = useState<"free" | "pro">("free");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [billingState, setBillingState] = useState<WorkspaceBillingState>({
+    plan: "free",
+  });
   const [isLoadingPlan, setIsLoadingPlan] = useState(true);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const buildErrorSnippet = (parsed: {
+      data?: any;
+      raw: string;
+    }) =>
+      String(parsed.data?.error || parsed.data?.message || parsed.raw || "")
+        .trim()
+        .slice(0, 500);
+
     const fetchData = async () => {
-      const [convRes, meRes] = await Promise.all([
-        fetch("/api/conversations"),
-        fetch("/api/me"),
-      ]);
+      try {
+        setLoadError(null);
+        const endpointConversations = "/api/conversations";
+        const endpointMe = "/api/me";
+        const [convRes, meRes] = await Promise.all([
+          fetch(endpointConversations),
+          fetch(endpointMe, { cache: "no-store" }),
+        ]);
 
-      const convData = await convRes.json();
-      const meData = await meRes.json();
+        const convParsed = await safeReadResponseJson<{ conversations?: Conversation[]; error?: string; message?: string }>(
+          convRes,
+          endpointConversations
+        );
+        const meParsed = await safeReadResponseJson<WorkspaceBillingState & { error?: string; message?: string }>(
+          meRes,
+          endpointMe
+        );
 
-      setConversations(convData.conversations || []);
-      setPlan(meData.plan ?? "free");
-      setIsLoadingPlan(false);
+        if (!convParsed.ok || !convParsed.data) {
+          const snippet = buildErrorSnippet(convParsed);
+          console.error("[CONVERSATIONS] Failed to load conversations", {
+            endpoint: endpointConversations,
+            status: convRes.status,
+            statusText: convRes.statusText,
+            bodySnippet: snippet,
+          });
+          setLoadError(
+            cv.loadFailedDetail
+              .replace("{status}", `${convRes.status} ${convRes.statusText || ""}`.trim())
+              .replace("{detail}", snippet || cv.tryAgain)
+          );
+          setConversations([]);
+        } else {
+          setConversations(convParsed.data.conversations || []);
+        }
+
+        if (!meParsed.ok || !meParsed.data) {
+          const snippet = buildErrorSnippet(meParsed);
+          console.error("[CONVERSATIONS] Failed to load plan", {
+            endpoint: endpointMe,
+            status: meRes.status,
+            statusText: meRes.statusText,
+            bodySnippet: snippet,
+          });
+        } else {
+          const resolvedBilling: WorkspaceBillingState = {
+            organization_id: meParsed.data.organization_id ?? null,
+            plan: meParsed.data.plan ?? "free",
+            subscription_status: meParsed.data.subscription_status ?? null,
+            current_period_end: meParsed.data.current_period_end ?? null,
+            trial_end: meParsed.data.trial_end ?? null,
+            cancel_at_period_end: meParsed.data.cancel_at_period_end ?? false,
+            can_use_pro_features:
+              typeof meParsed.data.can_use_pro_features === "boolean"
+                ? meParsed.data.can_use_pro_features
+                : null,
+          };
+          setBillingState(resolvedBilling);
+        }
+      } catch (error: any) {
+        console.error("[CONVERSATIONS] Unexpected fetch failure", {
+          endpoint: "/api/conversations",
+          message: String(error?.message || "Unknown error"),
+        });
+        setLoadError(cv.networkConversations);
+      } finally {
+        setIsLoadingPlan(false);
+      }
     };
 
     fetchData();
@@ -63,9 +138,40 @@ const ConversationPage = () => {
     if (!selectedId) return;
 
     const fetchMessages = async () => {
-      const res = await fetch(`/api/conversations/${selectedId}/messages`);
-      const data = await res.json();
-      setCurrentMessages(data.messages || []);
+      try {
+        setMessagesError(null);
+        const endpoint = `/api/conversations/${selectedId}/messages`;
+        const res = await fetch(endpoint);
+        const parsed = await safeReadResponseJson<{ messages?: Message[]; error?: string; message?: string }>(
+          res,
+          endpoint
+        );
+        if (!parsed.ok || !parsed.data) {
+          const bodySnippet = String(parsed.data?.error || parsed.data?.message || parsed.raw || "")
+            .trim()
+            .slice(0, 500);
+          console.error("[CONVERSATIONS] Failed to load messages", {
+            endpoint,
+            status: res.status,
+            statusText: res.statusText,
+            bodySnippet,
+          });
+          setMessagesError(
+            cv.loadMessagesDetail
+              .replace("{status}", `${res.status} ${res.statusText || ""}`.trim())
+              .replace("{detail}", bodySnippet || cv.tryAgainShort)
+          );
+          setCurrentMessages([]);
+        } else {
+          setCurrentMessages(parsed.data.messages || []);
+        }
+      } catch (error: any) {
+        console.error("[CONVERSATIONS] Unexpected messages fetch failure", {
+          endpoint: `/api/conversations/${selectedId}/messages`,
+          message: String(error?.message || "Unknown error"),
+        });
+        setMessagesError(cv.networkMessages);
+      }
     };
 
     fetchMessages();
@@ -110,6 +216,23 @@ const ConversationPage = () => {
 
   const selectedConv = conversations.find((c) => c.id === selectedId);
 
+  const canUsePro = isActiveWorkspacePro(billingState);
+  useEffect(() => {
+    logBillingTrace("conversations-overlay", {
+      activeOrganizationIdUI: billingState.organization_id ?? null,
+      checkoutOrganizationId: null,
+      webhookUpdatedOrganizationId: null,
+      apiMeOrganizationId: billingState.organization_id ?? null,
+      apiWorkspacesActiveOrganizationId: null,
+      can_use_pro_features: billingState.can_use_pro_features ?? null,
+      canUsePro,
+    });
+  }, [
+    billingState.organization_id,
+    billingState.can_use_pro_features,
+    canUsePro,
+  ]);
+
   if (isLoadingPlan) return null;
 
   const content = (
@@ -120,12 +243,12 @@ const ConversationPage = () => {
 
         {/* HEADER */}
         <div className="p-5 border-b border-white/5 space-y-4 shrink-0">
-          <h1 className="font-semibold text-lg">Postilaatikko</h1>
+          <h1 className="font-semibold text-lg">{cv.inbox}</h1>
 
           <div className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-zinc-500" />
             <Input
-              placeholder="Hae keskusteluja..."
+              placeholder={cv.searchPlaceholder}
               className="pl-10 bg-[#0f0f16] border-white/10 text-sm"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -135,6 +258,11 @@ const ConversationPage = () => {
 
         {/* LIST — OWN SCROLL */}
         <div className="flex-1 min-h-0 overflow-y-auto">
+          {loadError ? (
+            <div className="mx-4 mt-4 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+              {loadError}
+            </div>
+          ) : null}
           {filteredConversations.map((conversation) => (
             <button
               key={conversation.id}
@@ -170,6 +298,11 @@ const ConversationPage = () => {
             {/* MESSAGES — OWN SCROLL */}
             <div className="flex-1 min-h-0 overflow-y-auto p-8">
               <div className="space-y-6 max-w-3xl mx-auto">
+                {messagesError ? (
+                  <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                    {messagesError}
+                  </div>
+                ) : null}
                 {currentMessages.map((msg) => (
                   <div
                     key={msg.id}
@@ -190,7 +323,7 @@ const ConversationPage = () => {
                         <User className="w-4 h-4 text-zinc-400" />
                       ) : (
                         <span className="text-xs font-bold text-white">
-                          AI
+                          {d.common.ai}
                         </span>
                       )}
                     </div>
@@ -220,7 +353,7 @@ const ConversationPage = () => {
                 <Input
                   value={replyContent}
                   onChange={(e) => setReplyContent(e.target.value)}
-                  placeholder="Kirjoita vastauksesi..."
+                  placeholder={cv.replyPlaceholder}
                   className="border-0 bg-transparent focus-visible:ring-0"
                   disabled={isSending}
                 />
@@ -242,15 +375,23 @@ const ConversationPage = () => {
         ) : (
           <div className="flex-1 flex items-center justify-center text-zinc-500">
             <MessageSquare className="w-6 h-6 mr-2 opacity-40" />
-            Valitse keskustelu aloittaaksesi
+            {cv.emptySelect}
           </div>
         )}
       </div>
     </div>
   );
 
-  return plan !== "pro" ? (
-    <PremiumFeatureOverlay>{content}</PremiumFeatureOverlay>
+  return !canUsePro ? (
+    <PremiumFeatureOverlay
+      debugContext={{
+        source: "dashboard/conversations",
+        billingFromParent: billingState,
+        canUseProFromParent: canUsePro,
+      }}
+    >
+      {content}
+    </PremiumFeatureOverlay>
   ) : (
     content
   );

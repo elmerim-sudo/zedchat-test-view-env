@@ -1,35 +1,29 @@
 import { db } from "@/db/client";
 import { metadata } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
-import { eq } from "drizzle-orm";
+import { ensureOrganizationColumns, resolveActiveOrganizationContext } from "@/lib/organization-context";
+import { and, eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 export async function GET(request: Request) {
   try {
-    const user = await isAuthorized();
-    if (!user) {
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const cookieStore = await cookies();
-    const metadataCookie = cookieStore.get("metadata");
-
-    if (metadataCookie?.value) {
-      return NextResponse.json(
-        {
-          exists: true,
-          source: "cookie",
-          data: JSON.parse(metadataCookie.value),
-        },
-        { status: 200 }
-      );
-    }
 
     const [record] = await db
       .select()
       .from(metadata)
-      .where(eq(metadata.user_email, user.email));
+      .where(
+        and(
+          eq(metadata.user_email, orgCtx.userEmail),
+          eq(metadata.organization_id, orgCtx.activeOrganizationId)
+        )
+      );
 
     if (record) {
       cookieStore.set(

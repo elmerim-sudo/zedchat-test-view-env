@@ -21,7 +21,7 @@ const PRESET_COLORS = [
   { name: "Emerald", value: "#059669" },
   { name: "Rose", value: "#e11d48" },
   { name: "Orange", value: "#ea580c" },
-  { name: "Musta", value: "#000000" },     // ← uusi musta
+  { name: "Black", value: "#000000" },
   // Vaihtoehtoisesti hieman pehmeämpi tumma: { name: "Tumma", value: "#111111" },
 ];
 
@@ -40,14 +40,14 @@ const ApperanceConfig = ({
         <div className="flex items-center gap-2">
           <Palette className="w-4 h-4 text-zinc-500" />
           <CardTitle className="text-sm font-medium text-white uppercase tracking-wider">
-            Ulkoasu
+            Appearance
           </CardTitle>
         </div>
       </CardHeader>
 
       <CardContent className="space-y-5">
         <div className="space-y-3">
-          <Label className="text-zinc-300">Ensisijainen väri</Label>
+          <Label className="text-zinc-300">Primary color</Label>
           <div className="flex gap-3">
             {PRESET_COLORS.map((color) => (
               <button
@@ -78,11 +78,11 @@ const ApperanceConfig = ({
         </div>
 
         <div className="space-y-3">
-          <Label className="text-zinc-300">Tervetuloviesti</Label>
+          <Label className="text-zinc-300">Welcome message</Label>
           <Textarea
             value={welcomeMessage}
             onChange={(e) => setWelcomeMessage(e.target.value)}
-            placeholder="Hei, miten voin auttaa sinua?"
+            placeholder="Hi, how can I help you?"
             className="bg-white/2 border-white/10 text-white resize-none text-sm min-h-20"
           />
         </div>
@@ -93,11 +93,11 @@ const ApperanceConfig = ({
             className="w-full bg-white text-black hover:bg-zinc-200 animate-in fade-in slide-in-from-bottom-2 duration-300"
           >
             {isSaving ? (
-              "Tallennetaan..."
+              "Saving..."
             ) : (
               <>
                 {" "}
-                <Save className="w-4 h-4 mr-2" /> Tallenna muutokset{" "}
+                <Save className="w-4 h-4 mr-2" /> Save changes{" "}
               </>
             )}
           </Button>

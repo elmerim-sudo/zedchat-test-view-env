@@ -1,6 +1,6 @@
 import { db } from "@/db/client";
 import { chatBotMetadata, conversation, messages } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
+import { ensureOrganizationColumns, resolveActiveOrganizationContext } from "@/lib/organization-context";
 import { and, asc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
@@ -9,8 +9,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await isAuthorized();
-    if (!user)
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx)
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id: conversationId } = await params;
@@ -28,7 +29,8 @@ export async function GET(
       .where(
         and(
           eq(chatBotMetadata.id, conv.chatbot_id),
-          eq(chatBotMetadata.user_email, user.email)
+          eq(chatBotMetadata.user_email, orgCtx.userEmail),
+          eq(chatBotMetadata.organization_id, orgCtx.activeOrganizationId)
         )
       );
 

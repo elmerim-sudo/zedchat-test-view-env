@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { scalekit } from "@/lib/scalekit";
+import { isDashboardLocale, LOCALE_COOKIE } from "@/lib/i18n/config";
 import { neon } from "@neondatabase/serverless";
+import { checkRateLimit, getClientIpFromHeaders } from "@/lib/security/rate-limit";
+import { z } from "zod";
 
 export const runtime = "nodejs";
 
@@ -19,27 +22,51 @@ function makeOrganizationId() {
 }
 
 function makeDisplayNameFromEmail(email: string) {
-  const local = email.split("@")[0] || "Käyttäjä";
+  const local = email.split("@")[0] || "User";
   return (
     local
       .replace(/[._-]+/g, " ")
       .trim()
-      .slice(0, 60) || "Käyttäjä"
+      .slice(0, 60) || "User"
   );
 }
 
+const passwordlessVerifySchema = z.object({
+  code: z.string().trim().min(1).max(64),
+  authRequestId: z.string().trim().min(1).max(256),
+  locale: z.string().trim().optional(),
+});
+
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const code = String(body?.code || "").trim();
-    const authRequestId = String(body?.authRequestId || "").trim();
+    const rawBody = await req.json().catch(() => null);
+    const parsed = passwordlessVerifySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const code = parsed.data.code;
+    const authRequestId = parsed.data.authRequestId;
+    const requestedLocale = isDashboardLocale(parsed.data.locale) ? parsed.data.locale : null;
+    const ip = getClientIpFromHeaders(req.headers);
+    const limiter = checkRateLimit({
+      scope: "auth-passwordless-verify",
+      key: `${ip}:${authRequestId || "missing"}`,
+      limit: 8,
+      windowMs: 60_000,
+    });
+    if (!limiter.ok) {
+      return NextResponse.json(
+        { error: "Too many requests" },
+        { status: 429, headers: { "Retry-After": String(limiter.retryAfterSec) } }
+      );
+    }
 
     if (!code) {
-      return NextResponse.json({ error: "Syötä kertakoodi." }, { status: 400 });
+      return NextResponse.json({ error: "Enter the one-time code." }, { status: 400 });
     }
     if (!authRequestId) {
       return NextResponse.json(
-        { error: "Istunto puuttuu. Paina “Lähetä uudestaan” ja yritä uudelleen." },
+        { error: "Session missing. Click 'Send again' and try again." },
         { status: 400 }
       );
     }
@@ -49,8 +76,6 @@ export async function POST(req: Request) {
       { code },
       authRequestId
     );
-
-    console.log("[PASSWORDLESS VERIFY RAW]", JSON.stringify(raw, null, 2));
 
     // ✅ poimi email useista mahdollisista kohdista
     const email = pick(raw, [
@@ -107,12 +132,15 @@ export async function POST(req: Request) {
     if (typeof email !== "string" || !email.includes("@")) {
       return NextResponse.json(
         {
-          error: "Verify onnistui mutta email puuttuu Scalekit-responsesta",
-          keys: Object.keys(raw || {}),
+          error: "Verify failed",
         },
         { status: 500 }
       );
     }
+
+    await sql`
+      ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "dashboard_locale" text;
+    `;
 
     // ✅ HAE käyttäjä -> jos ei löydy, LUO uusi automaattisesti
     const rows = await sql`
@@ -170,8 +198,26 @@ export async function POST(req: Request) {
       }
     }
 
+    if (requestedLocale) {
+      await sql`
+        update "user"
+        set dashboard_locale = ${requestedLocale}
+        where email = ${email}
+          and dashboard_locale is null
+      `;
+    }
+
     // ✅ Middlewarelle tärkein cookie
     const res = NextResponse.json({ ok: true });
+
+    if (requestedLocale) {
+      res.cookies.set(LOCALE_COOKIE, requestedLocale, {
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+      });
+    }
 
     res.cookies.set(
       "user_session",
@@ -219,10 +265,7 @@ export async function POST(req: Request) {
 
     return res;
   } catch (err: any) {
-    console.error("[PASSWORDLESS VERIFY ERROR]", err?.message || err, err?.stack);
-    return NextResponse.json(
-      { error: "Verify failed", message: err?.message || String(err) },
-      { status: 500 }
-    );
+    console.error("[PASSWORDLESS VERIFY ERROR]", err);
+    return NextResponse.json({ error: "Something went wrong" }, { status: 500 });
   }
 }

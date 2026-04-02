@@ -1,5 +1,6 @@
 'use client';
 
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import {
   Table,
   TableBody,
@@ -26,27 +27,29 @@ const SectionsTable = ({
   onPreview,
   onCreateSection,
 }: SectionTableProps) => {
+  const { dictionary: d } = useDashboardI18n();
+  const tp = d.dashboard.topics;
   return (
     <Table>
       <TableHeader>
         <TableRow className="border-white/5 hover:bg-transparent">
           <TableHead className="text-xs uppercase font-medium text-zinc-500">
-            Nimi
+            {tp.tableName}
           </TableHead>
           <TableHead className="text-xs uppercase font-medium text-zinc-500">
-            Lähteet
+            {tp.tableSources}
           </TableHead>
           <TableHead className="text-xs uppercase font-medium text-zinc-500">
-            Sävy
+            {tp.tableTone}
           </TableHead>
           <TableHead className="text-xs uppercase font-medium text-zinc-500">
-            Kohdealue
+            {tp.tableScope}
           </TableHead>
           <TableHead className="text-xs uppercase font-medium text-zinc-500">
-            Tila
+            {tp.tableStatus}
           </TableHead>
           <TableHead className="text-xs uppercase font-medium text-zinc-500 text-right">
-            Toiminnot
+            {tp.tableActions}
           </TableHead>
         </TableRow>
       </TableHeader>
@@ -56,7 +59,7 @@ const SectionsTable = ({
             <TableCell colSpan={6} className="h-48 text-center">
               <div className="flex items-center justify-center gap-2 text-zinc-400">
                 <div className="w-4 h-4 border-2 border-zinc-600 border-t-white rounded-full animate-spin" />
-                <span>Ladataan osioita...</span>
+                <span>{tp.loadingSections}</span>
               </div>
             </TableCell>
           </TableRow>
@@ -71,7 +74,7 @@ const SectionsTable = ({
               </TableCell>
               <TableCell className="text-zinc-400 text-sm">
                 {section.sourceCount}
-                <span className="text-zinc-600"> lähdettä</span>
+                <span className="text-zinc-600"> {tp.sourcesCount}</span>
               </TableCell>
               <TableCell>{getToneBadge(section.tone)}</TableCell>
               <TableCell className="text-zinc-400 text-sm">
@@ -85,7 +88,7 @@ const SectionsTable = ({
                   className="h-8 text-zinc-400 hover:text-white hover:bg-white/5"
                   onClick={() => onPreview(section)}
                 >
-                  Esikatsele
+                  {tp.preview}
                 </Button>
               </TableCell>
             </TableRow>
@@ -95,13 +98,13 @@ const SectionsTable = ({
             <TableCell colSpan={6} className="h-48 text-center">
               <div className="flex flex-col items-center justify-center gap-2">
                 <ShieldAlert className="w-8 h-8 text-zinc-600" />
-                <span className="text-zinc-400">Aiheita ei ole vielä määritelty.</span>
+                <span className="text-zinc-400">{tp.emptyTopics}</span>
                 <Button
                   variant="link"
                   className="text-indigo-400"
                   onClick={onCreateSection}
                 >
-                  Luo ensimmäinen aihe
+                  {tp.createFirstTopic}
                 </Button>
               </div>
             </TableCell>

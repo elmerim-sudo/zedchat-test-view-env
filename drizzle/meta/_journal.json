@@ -78,6 +78,118 @@
       "when": 1771423630335,
       "tag": "0010_fluffy_praxagora",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1772200000000,
+      "tag": "0011_widget_language_social",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1772300000000,
+      "tag": "0012_widget_branding",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1772400000000,
+      "tag": "0013_subscription_sync_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1772500000000,
+      "tag": "0014_bot_avatar",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1772600000000,
+      "tag": "0015_multi_tenant_org_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1772700000000,
+      "tag": "0016_workspace_soft_delete",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1772800000000,
+      "tag": "0017_sales_outcome_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1772900000000,
+      "tag": "0018_workspace_smtp_and_lead_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1773000000000,
+      "tag": "0019_leads_org_and_cta_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1773100000000,
+      "tag": "0020_lead_delivery_retry_and_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1773200000000,
+      "tag": "0021_cta_variant_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1773300000000,
+      "tag": "0022_lead_retry_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1773400000000,
+      "tag": "0023_cta_recommendation_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1773500000000,
+      "tag": "0024_conversation_sales_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1773600000000,
+      "tag": "0025_lead_answers_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1773700000000,
+      "tag": "0027_user_dashboard_locale",
+      "breakpoints": true
     }
   ]
 }

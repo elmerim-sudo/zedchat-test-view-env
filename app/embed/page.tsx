@@ -12,9 +12,31 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { AlertCircle, ChevronDown, MessageCircle, Send } from "lucide-react";
+import { Poppins } from "next/font/google";
 import { useSearchParams } from "next/navigation";
-import React, { useEffect, useRef, useState } from "react";
-import { getWidgetStrings } from "@/lib/widget-i18n";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getWidgetStrings, normalizeWidgetLang } from "@/lib/widget-i18n";
+import {
+  DEFAULT_BRANDING_ENABLED,
+  DEFAULT_BRANDING_OPEN_IN_NEW_TAB,
+  DEFAULT_BRANDING_TEXT,
+  DEFAULT_BRANDING_URL,
+  normalizeBoolean,
+  sanitizeBrandingText,
+  sanitizeBrandingUrl,
+} from "@/lib/widget-branding";
+import {
+  ChatCtaButton,
+  isWidgetCtaHttpUrl,
+  normalizeWidgetCtaFromApi,
+  type WidgetChatCta,
+} from "@/components/widget/chat-cta-button";
+
+const poppins = Poppins({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
+});
 
 /* ======================================================
    TYPES
@@ -24,6 +46,12 @@ interface ChatBotMetadata {
   id: string;
   color: string;
   welcome_message: string;
+  branding_enabled?: boolean;
+  branding_text?: string;
+  branding_url?: string;
+  branding_open_in_new_tab?: boolean;
+  bot_avatar_url?: string | null;
+  bot_avatar_path?: string | null;
 }
 
 interface Section {
@@ -37,6 +65,20 @@ type ResizePayload = {
   height: string;
   borderRadius: string;
   state: "open" | "closed";
+};
+
+type EmbedChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  section: string | null;
+  isWelcome?: boolean;
+  cta?: WidgetChatCta;
+  conversation_id?: string;
+  chatbot_id?: string;
+  lead_saved?: boolean;
+  lead_duplicate?: boolean;
+  lead_status_line?: string;
+  reply_lang?: "fi" | "en";
 };
 
 /* ======================================================
@@ -116,11 +158,37 @@ const EmbedPage = () => {
   const [error, setError] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<EmbedChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
+  const trackCtaClick = (input: {
+    conversationId: string;
+    chatbotId: string;
+    cta: WidgetChatCta;
+  }) => {
+    if (!token || !input.conversationId || !input.chatbotId) return;
+    void fetch("/api/chat/cta/click", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      keepalive: true,
+      body: JSON.stringify({
+        conversation_id: input.conversationId,
+        chatbot_id: input.chatbotId,
+        cta_type: input.cta.type,
+        cta_variant: input.cta.variant || "primary",
+        cta_label: input.cta.label,
+        cta_url: input.cta.url,
+        source_mode: input.cta.type,
+      }),
+    }).catch(() => undefined);
+  };
+
 
   /* ======================================================
      RESIZE — SAFE PATTERN
@@ -207,13 +275,27 @@ const EmbedPage = () => {
         }`;
 
         const res = await fetch(url);
-        if (!res.ok) throw new Error("Widgetin asetusten lataus epäonnistui");
+        if (!res.ok) throw new Error("Failed to load widget settings");
 
         const data = await res.json();
-        const resolvedStrings = data.strings || getWidgetStrings("fi");
+        const lang = normalizeWidgetLang(widgetLang) || "fi";
+        const resolvedStrings = {
+          ...getWidgetStrings(lang),
+          ...(data.strings || {}),
+        };
         setStrings(resolvedStrings);
         setMetadata(data.metadata);
         setSections(data.sections || []);
+
+        if (process.env.NODE_ENV !== "production") {
+          console.info("[WIDGET RENDER METADATA]", {
+            widgetId,
+            branding_enabled: data?.metadata?.branding_enabled,
+            branding_text: data?.metadata?.branding_text,
+            branding_url: data?.metadata?.branding_url,
+            branding_open_in_new_tab: data?.metadata?.branding_open_in_new_tab,
+          });
+        }
 
         setMessages([
           {
@@ -249,6 +331,43 @@ const EmbedPage = () => {
     }
   }, [messages, isTyping, isOpen]);
 
+  /* Tell host widget.js the iframe height so the panel fits messages + outcome CTA (widget.js used to ignore dimensions). */
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const OPEN_W = "380px";
+    const MIN_H = 520;
+    const MAX_H = 720;
+    const HEADER_PX = 56;
+    const INPUT_BLOCK_PX = 152;
+    const MAX_SCROLL_CONTRIB = 560;
+
+    const measure = () => {
+      const el = messagesScrollRef.current;
+      const raw = el ? el.scrollHeight : 320;
+      const scrollPortion = Math.min(Math.max(raw, 200), MAX_SCROLL_CONTRIB);
+      const hPx = Math.min(
+        Math.max(HEADER_PX + scrollPortion + INPUT_BLOCK_PX, MIN_H),
+        MAX_H
+      );
+      if (typeof window !== "undefined") {
+        window.parent?.postMessage(
+          {
+            type: "resize",
+            width: OPEN_W,
+            height: `${hPx}px`,
+            borderRadius: "16px",
+            state: "open",
+          },
+          "*"
+        );
+      }
+    };
+
+    measure();
+    const id = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(id);
+  }, [isOpen, messages, isTyping, loading, metadata]);
+
   /* ======================================================
      SEND
   ====================================================== */
@@ -259,7 +378,11 @@ const EmbedPage = () => {
     const currentSection = sections.find((s) => s.name === activeSection);
     const sourceIds = currentSection?.source_ids || [];
 
-    const userMsg = { role: "user", content: input, section: activeSection };
+    const userMsg: EmbedChatMessage = {
+      role: "user",
+      content: input,
+      section: activeSection,
+    };
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsTyping(true);
@@ -278,19 +401,55 @@ const EmbedPage = () => {
       });
 
       const text = await res.text();
+      let parsedError: any = null;
+      if (!res.ok) {
+        try {
+          parsedError = text ? JSON.parse(text) : null;
+        } catch {
+          parsedError = null;
+        }
+      }
 
       if (res.ok) {
-        const data = JSON.parse(text);
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: data.response, section: null },
-        ]);
-      } else {
+        const data = JSON.parse(text) as {
+          response: string;
+          cta?: WidgetChatCta;
+          conversation_id?: string;
+          chatbot_id?: string;
+          lead_saved?: boolean;
+          lead_duplicate?: boolean;
+          lead_status_line?: string;
+          reply_lang?: "fi" | "en";
+        };
+        const normalizedCta = normalizeWidgetCtaFromApi(data.cta);
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            content: `${strings.sendErrorPrefix} ${res.status}`,
+            content: data.response,
+            section: null,
+            ...(normalizedCta ? { cta: normalizedCta } : {}),
+            conversation_id: data.conversation_id,
+            chatbot_id: data.chatbot_id,
+            lead_saved: data.lead_saved,
+            lead_duplicate: data.lead_duplicate,
+            lead_status_line: data.lead_status_line,
+            reply_lang: data.reply_lang,
+          },
+        ]);
+      } else {
+        const devReason =
+          process.env.NODE_ENV !== "production"
+            ? (parsedError?.reason || parsedError?.error || "").toString().trim()
+            : "";
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content:
+              devReason && res.status === 403
+                ? `${strings.sendErrorPrefix} ${res.status} - ${devReason}`
+                : `${strings.sendErrorPrefix} ${res.status}`,
             section: null,
           },
         ]);
@@ -308,7 +467,11 @@ const EmbedPage = () => {
 
   const handleSectionClick = (sectionName: string) => {
     setActiveSection(sectionName);
-    const userMsg = { role: "user", content: sectionName, section: null };
+    const userMsg: EmbedChatMessage = {
+      role: "user",
+      content: sectionName,
+      section: null,
+    };
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsTyping(true);
@@ -319,7 +482,7 @@ const EmbedPage = () => {
         "{{section}}",
         sectionName
       );
-      const aiMsg = {
+      const aiMsg: EmbedChatMessage = {
         role: "assistant",
         content,
         section: sectionName,
@@ -344,14 +507,40 @@ const EmbedPage = () => {
   ====================================================== */
 
   const primary = normalizeHex(metadata?.color || FALLBACK_PRIMARY);
+  const brandingEnabled = normalizeBoolean(
+    metadata?.branding_enabled,
+    DEFAULT_BRANDING_ENABLED
+  );
+  const brandingText = sanitizeBrandingText(
+    metadata?.branding_text || DEFAULT_BRANDING_TEXT
+  );
+  const brandingUrl = sanitizeBrandingUrl(
+    metadata?.branding_url || DEFAULT_BRANDING_URL
+  );
+  const brandingOpenInNewTab = normalizeBoolean(
+    metadata?.branding_open_in_new_tab,
+    DEFAULT_BRANDING_OPEN_IN_NEW_TAB
+  );
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[WIDGET FOOTER BRANDING]", {
+        widgetId,
+        brandingEnabled,
+        brandingText,
+        brandingUrl,
+        brandingOpenInNewTab,
+      });
+    }
+  }, [widgetId, brandingEnabled, brandingText, brandingUrl, brandingOpenInNewTab]);
   const g1 = primary;
   const g2 = lighten(primary, 0.12);
-
-  const glowA = rgba(primary, 0.13);
-  const glowB = rgba(lighten(primary, 0.32), 0.14);
+  const botAvatarSrc =
+    typeof metadata?.bot_avatar_url === "string" && metadata.bot_avatar_url.trim()
+      ? metadata.bot_avatar_url.trim()
+      : AVATAR;
 
   const shadowBrand = `0 14px 28px ${rgba(primary, 0.28)}, 0 8px 20px rgba(0,0,0,.16)`;
-  const shadowBrandSoft = `0 12px 26px ${rgba(primary, 0.18)}, 0 8px 20px rgba(15,23,42,.10)`;
+  const shadowBrandSoft = `0 10px 22px ${rgba(primary, 0.14)}, 0 6px 14px rgba(15,23,42,.09)`;
 
   // Apple-ish radiuses (soft, consistent)
   const R_BUBBLE = 18; // base bubble radius
@@ -416,14 +605,14 @@ const EmbedPage = () => {
       <div
         className="w-full h-full rounded-full overflow-hidden"
         style={{
-          background: "linear-gradient(180deg,#ffffff,#f4f5fb)",
-          border: "1px solid rgba(255,255,255,.95)",
-          boxShadow: "0 8px 16px rgba(0,0,0,.08)",
+          background: "linear-gradient(180deg,#ffffff,#f7f8fc)",
+          border: "1px solid rgba(15,23,42,.08)",
+          boxShadow: "0 6px 12px rgba(15,23,42,.09)",
           aspectRatio: "1 / 1",
         }}
       >
         <img
-          src={AVATAR}
+          src={botAvatarSrc}
           alt={strings.avatarAlt}
           className="w-full h-full object-cover"
           draggable={false}
@@ -460,19 +649,21 @@ const EmbedPage = () => {
 
   return (
     <div
-      className="relative flex flex-col w-full h-[100dvh] max-w-full overflow-hidden rounded-none border border-white/70"
+      className={cn(
+        poppins.className,
+        "relative flex flex-col w-full h-[100dvh] max-w-full overflow-hidden rounded-none border border-white/70"
+      )}
       style={{
         width: "100%",
         maxWidth: "100%",
         overflowX: "hidden",
         touchAction: "pan-y",
         background: `
-          radial-gradient(380px 180px at 15% -10%, ${glowA}, transparent 60%),
-          radial-gradient(320px 160px at 100% 0%, ${glowB}, transparent 60%),
-          linear-gradient(180deg,#f9faff,#f4f6fb)
+          radial-gradient(340px 150px at 15% -12%, ${rgba(primary, 0.08)}, transparent 62%),
+          linear-gradient(180deg,#f9fafc,#f4f6fa)
         `,
         boxShadow:
-          "0 24px 60px rgba(15,23,42,.14), inset 0 1px 0 rgba(255,255,255,.85)",
+          "0 20px 46px rgba(15,23,42,.11), inset 0 1px 0 rgba(255,255,255,.85)",
       }}
     >
       {/* soft inner border glow */}
@@ -480,23 +671,24 @@ const EmbedPage = () => {
 
       {/* HEADER */}
       <div
-        className="relative h-14 min-h-14 shrink-0 z-20 px-3.5 flex items-center justify-between border-b"
+        className="relative h-14 min-h-14 shrink-0 z-20 px-4 flex items-center justify-between border-b"
         style={{
           borderColor: "rgba(255,255,255,.75)",
           background:
-            "linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.74))",
+            "linear-gradient(180deg, rgba(255,255,255,.94), rgba(255,255,255,.80))",
           backdropFilter: "blur(12px)",
           WebkitBackdropFilter: "blur(12px)",
-          boxShadow: "inset 0 1px 0 rgba(255,255,255,.92)",
+          boxShadow:
+            "inset 0 1px 0 rgba(255,255,255,.94), 0 1px 0 rgba(15,23,42,.04)",
         }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <Avatar size={34} withDot />
+          <Avatar size={32} withDot />
           <div className="leading-tight min-w-0">
-            <h1 className="text-[13px] font-semibold text-zinc-900 truncate">
+            <h1 className="text-[13px] font-semibold tracking-[-0.01em] text-zinc-900 truncate">
               {strings.chatbotTitle}
             </h1>
-            <span className="text-[11px] font-medium text-emerald-600">
+            <span className="text-[10.5px] font-medium text-zinc-500">
               {strings.chatbotSubtitle}
             </span>
           </div>
@@ -504,12 +696,12 @@ const EmbedPage = () => {
 
         <button
           onClick={toggleOpen}
-          className="shrink-0 p-2 rounded-xl transition-all text-zinc-500 hover:text-zinc-900 active:scale-[0.97]"
+          className="shrink-0 p-2 rounded-xl transition-all text-zinc-500 hover:text-zinc-800 active:scale-[0.98]"
           aria-label={strings.minimizeAriaLabel}
           style={{
-            background: "rgba(255,255,255,.70)",
-            border: "1px solid rgba(255,255,255,.78)",
-            boxShadow: "0 6px 12px rgba(0,0,0,.05)",
+            background: "rgba(255,255,255,.75)",
+            border: "1px solid rgba(15,23,42,.06)",
+            boxShadow: "0 4px 10px rgba(15,23,42,.06)",
           }}
         >
           <ChevronDown className="w-4 h-4" />
@@ -518,6 +710,7 @@ const EmbedPage = () => {
 
       {/* MESSAGES */}
       <div
+        ref={messagesScrollRef}
         className="relative flex-1 min-h-0 overflow-y-auto px-3 py-3"
         style={{
           WebkitOverflowScrolling: "touch",
@@ -531,7 +724,7 @@ const EmbedPage = () => {
 
             const bubbleBg = isUser
               ? `linear-gradient(135deg, ${g1}, ${g2})`
-              : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.86))";
+              : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.92))";
 
             return (
               <div
@@ -543,28 +736,30 @@ const EmbedPage = () => {
               >
                 <div
                   className={cn(
-                    "flex gap-2.5 w-auto max-w-[94%]",
+                    "flex gap-3 w-auto max-w-[94%]",
                     isUser ? "flex-row-reverse" : "flex-row"
                   )}
                 >
                   {!isUser && (
-                    <div className="pt-[2px] shrink-0">
-                      <Avatar size={34} withDot />
+                    <div className="pt-[3px] shrink-0">
+                      <Avatar size={30} withDot />
                     </div>
                   )}
 
                   <div className="space-y-2 min-w-0 max-w-full">
                     <div
-                      className="relative px-3.5 py-2.5 text-[13px] leading-relaxed break-words whitespace-pre-wrap"
+                      className="relative px-4 py-3 text-[13px] leading-[1.55] break-words whitespace-pre-wrap"
                       style={{
-                        background: bubbleBg,
+                        background: isUser
+                          ? `linear-gradient(135deg, ${g1}, ${g2})`
+                          : "linear-gradient(180deg, rgba(255,255,255,.96), rgba(255,255,255,.92))",
                         color: isUser ? "#fff" : "#111827",
                         border: isUser
                           ? "1px solid rgba(255,255,255,.18)"
-                          : "1px solid rgba(255,255,255,.95)",
+                          : "1px solid rgba(15,23,42,.06)",
                         boxShadow: isUser
                           ? `${shadowBrandSoft}, inset 0 1px 0 rgba(255,255,255,.16)`
-                          : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.9)",
+                          : "0 8px 18px rgba(15,23,42,.06), inset 0 1px 0 rgba(255,255,255,.92)",
                         wordBreak: "break-word",
                         overflowWrap: "anywhere",
 
@@ -584,15 +779,45 @@ const EmbedPage = () => {
                       {msg.content}
                     </div>
 
+                    {!isUser && msg.lead_saved ? (
+                      <p
+                        className="text-[10px] font-medium px-1"
+                        style={{ color: rgba(primary, 0.75) }}
+                      >
+                        {typeof msg.lead_status_line === "string" &&
+                        msg.lead_status_line.trim()
+                          ? msg.lead_status_line
+                          : msg.lead_duplicate
+                            ? strings.leadAlreadySavedHint
+                            : strings.leadSavedHint}
+                      </p>
+                    ) : null}
+
+                    {!isUser && msg.cta && isWidgetCtaHttpUrl(msg.cta.url) ? (
+                      <div className="flex w-full min-w-0 max-w-full flex-col items-stretch">
+                        <ChatCtaButton
+                          cta={msg.cta}
+                          brandColor={primary}
+                          onAnalyticsClick={() =>
+                            trackCtaClick({
+                              conversationId: String(msg.conversation_id || ""),
+                              chatbotId: String(msg.chatbot_id || ""),
+                              cta: msg.cta!,
+                            })
+                          }
+                        />
+                      </div>
+                    ) : null}
+
                     {msg.isWelcome && sections.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-0.5 max-w-full">
+                      <div className="flex flex-wrap gap-2.5 pt-1 max-w-full">
                         {sections.map((section) => {
                           const active = activeSection === section.name;
                           return (
                             <button
                               key={section.id}
                               onClick={() => handleSectionClick(section.name)}
-                              className="px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-[0.98]"
+                              className="px-3.5 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-[0.98]"
                               style={{
                                 color: "#3f3f46",
                                 background: active
@@ -600,13 +825,13 @@ const EmbedPage = () => {
                                       primary,
                                       0.08
                                     )})`
-                                  : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.82))",
+                                  : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.88))",
                                 border: active
                                   ? `1px solid ${rgba(primary, 0.22)}`
-                                  : "1px solid rgba(255,255,255,.92)",
+                                  : "1px solid rgba(15,23,42,.08)",
                                 boxShadow: active
-                                  ? `0 10px 18px ${rgba(primary, 0.10)}`
-                                  : "0 6px 12px rgba(15,23,42,.05)",
+                                  ? `0 8px 14px ${rgba(primary, 0.10)}`
+                                  : "0 5px 10px rgba(15,23,42,.04)",
                               }}
                             >
                               {section.name}
@@ -624,8 +849,8 @@ const EmbedPage = () => {
           {isTyping && (
             <div className="flex w-full justify-start">
               <div className="flex max-w-[94%] gap-2.5 flex-row">
-                <div className="pt-[2px] shrink-0">
-                  <Avatar size={34} withDot />
+                <div className="pt-[3px] shrink-0">
+                  <Avatar size={30} withDot />
                 </div>
 
                 <div
@@ -653,14 +878,14 @@ const EmbedPage = () => {
 
       {/* INPUT */}
       <div
-        className="relative shrink-0 z-20 px-3 pt-2.5"
+        className="relative shrink-0 z-20 px-3.5 pt-2.5"
         style={{
-          paddingBottom: "calc(10px + env(safe-area-inset-bottom, 0px))",
+          paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
           borderTop: "1px solid rgba(255,255,255,.75)",
           maxWidth: "100%",
           overflowX: "hidden",
           background:
-            "linear-gradient(180deg, rgba(255,255,255,.72), rgba(255,255,255,.92))",
+            "linear-gradient(180deg, rgba(255,255,255,.76), rgba(255,255,255,.94))",
           backdropFilter: "blur(12px)",
           WebkitBackdropFilter: "blur(12px)",
         }}
@@ -669,11 +894,11 @@ const EmbedPage = () => {
           <div
             className="relative rounded-2xl w-full max-w-full transition-all"
             style={{
-              border: "1px solid rgba(255,255,255,.95)",
-              background: "linear-gradient(180deg,#ffffff,#fcfcff)",
+              border: "1px solid rgba(15,23,42,.08)",
+              background: "linear-gradient(180deg,#ffffff,#fbfcff)",
               boxShadow: input.trim()
-                ? `0 0 0 2px ${rgba(primary, 0.14)}, 0 14px 34px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9)`
-                : "0 12px 28px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)",
+                ? `0 0 0 2px ${rgba(primary, 0.11)}, 0 12px 24px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)`
+                : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.92)",
             }}
           >
             <Textarea
@@ -688,15 +913,15 @@ const EmbedPage = () => {
               }
               className={cn(
                 "min-h-[50px] max-h-[140px] w-full max-w-full",
-                "px-3.5 pt-3 pb-2 pr-14",
+                "px-4 pt-3 pb-2.5 pr-14",
                 "text-zinc-900 placeholder:text-zinc-400",
                 "bg-transparent border-0 rounded-2xl resize-none",
                 "focus-visible:ring-0 focus-visible:ring-offset-0",
                 "disabled:opacity-60 disabled:cursor-not-allowed"
               )}
               style={{
-                fontSize: "16px", // iOS zoom fix
-                lineHeight: "1.35",
+                fontSize: "15px", // iOS zoom fix
+                lineHeight: "1.45",
                 overflowX: "hidden",
               }}
             />
@@ -718,7 +943,7 @@ const EmbedPage = () => {
                       background: `linear-gradient(135deg, ${g1}, ${g2})`,
                       color: "white",
                       border: "1px solid rgba(255,255,255,.18)",
-                      boxShadow: `0 10px 18px ${rgba(primary, 0.26)}, inset 0 1px 0 rgba(255,255,255,.22)`,
+                      boxShadow: `0 8px 14px ${rgba(primary, 0.24)}, inset 0 1px 0 rgba(255,255,255,.2)`,
                     }
                   : { border: "1px solid rgba(0,0,0,.04)" }
               }
@@ -728,16 +953,18 @@ const EmbedPage = () => {
           </div>
         </div>
 
-        <div className="mt-2.5 mb-0.5 text-center text-[10.5px] text-zinc-400">
-          <a
-            href="https://zedchat.fi"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium hover:text-zinc-500 transition-colors"
-          >
-            {strings.serviceProviderText}
-          </a>
-        </div>
+        {brandingEnabled && (
+          <div className="mt-2.5 mb-0.5 text-center text-[10px] text-zinc-400/90">
+            <a
+              href={brandingUrl}
+              target={brandingOpenInNewTab ? "_blank" : undefined}
+              rel={brandingOpenInNewTab ? "noopener noreferrer" : undefined}
+              className="font-medium tracking-[0.01em] hover:text-zinc-500 transition-colors"
+            >
+              {brandingText || strings.serviceProviderText}
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );

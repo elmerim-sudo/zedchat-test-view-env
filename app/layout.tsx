@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import Script from "next/script";
+import { assertCriticalServerEnv } from "@/lib/security/critical-env";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -9,7 +10,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Zedchat - Kirjaudu",
+  title: "Zedchat - Sign in",
   description:
     "Instantly resolve customer questions with an assistant that reads your docs and speaks with empathy.",
 };
@@ -19,6 +20,8 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  assertCriticalServerEnv();
+
   return (
     <html lang="en">
       <body

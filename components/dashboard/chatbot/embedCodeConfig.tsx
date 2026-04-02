@@ -1,5 +1,7 @@
+"use client";
+
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertCircle, Check, Code, Copy } from "lucide-react";
 import React, { useState } from "react";
 
@@ -10,58 +12,65 @@ const EmbedCodeConfig = ({
   chatbotId: string | undefined;
   widgetLanguage?: string;
 }) => {
+  const { dictionary: d } = useDashboardI18n();
+  const c = d.dashboard.chatbot;
   const [copied, setCopied] = useState(false);
   const lang = widgetLanguage || "fi";
+  const embedId = chatbotId || "";
+  const baseUrl =
+    process.env.NEXT_PUBLIC_WEBSITE_URI ||
+    (typeof window !== "undefined" ? window.location.origin : null) ||
+    "https://zedchat.fi";
+
+  const embedSnippet = `<script src="${baseUrl}/widget.js" data-id="${embedId}" data-lang="${lang}" defer></script>`;
 
   const handleCopyCode = () => {
+    if (!embedId) return;
     setCopied(true);
-    navigator.clipboard.writeText(
-      `<script src="${process.env.NEXT_PUBLIC_WEBSITE_URI}/widget.js" data-id="${chatbotId}" data-lang="${lang}" defer></script>`
-    );
+    navigator.clipboard.writeText(embedSnippet);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const placeholderId = c.widgetIdPlaceholder;
+
   return (
-    <Card className="border-white/5 bg-[#0A0A0E]">
-      <CardHeader className="pb-3">
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Code className="w-4 h-4 text-zinc-500" />
-          <CardTitle className="text-sm font-medium text-white uppercase tracking-wider">
-            Upotuskoodi
-          </CardTitle>
+          <p className="text-xs font-medium text-zinc-300 uppercase tracking-wide">{c.embedCode}</p>
         </div>
-      </CardHeader>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 border-white/15 bg-transparent text-zinc-200 hover:bg-white/5 disabled:opacity-50"
+          onClick={handleCopyCode}
+          disabled={!embedId}
+        >
+          {copied ? (
+            <>
+              <Check className="w-3.5 h-3.5 mr-1.5" />
+              {d.common.copied}
+            </>
+          ) : (
+            <>
+              <Copy className="w-3.5 h-3.5 mr-1.5" />
+              {d.common.copy}
+            </>
+          )}
+        </Button>
+      </div>
 
-      <CardContent className="space-y-4">
-        <div className="relative group">
-          <div className="bg-[#050509] border border-white/10 rounded-lg p-3 overflow-hidden">
-            <code className="text-[10px] text-zinc-400 font-mono block overflow-x-auto whitespace-pre">
-              {`<script src="${process.env.NEXT_PUBLIC_WEBSITE_URI}/widget.js" \n  data-id="${
-                chatbotId || "..."
-              }" \n  data-lang="${lang}" \n  defer>\n</script>`}
-            </code>
-          </div>
-          <Button
-            size="icon"
-            variant="secondary"
-            className="absolute top-2 right-2 h-6 w-6 bg-white/10 hover:bg-white/20 text-white border-none"
-            onClick={handleCopyCode}
-          >
-            {copied ? (
-              <Check className="w-3 h-3" />
-            ) : (
-              <Copy className="w-3 h-3" />
-            )}
-          </Button>
-        </div>
-        <div className="flex items-start gap-2 text-xs text-amber-500/80 bg-amber-500/5 p-2 rounded-md border border-amber-500/10">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            Liitä tämä koodi sivustosi &lt;/head&gt; -sulkevan tagin yläpuolelle.
-          </span>
-        </div>
-      </CardContent>
-    </Card>
+      <div className="bg-[#050509] border border-white/10 rounded-lg px-3 py-2.5 overflow-hidden">
+        <code className="text-[11px] text-zinc-300 font-mono block overflow-x-auto whitespace-pre">
+          {`<script src="${baseUrl}/widget.js" \n  data-id="${embedId || placeholderId}" \n  data-lang="${lang}" \n  defer>\n</script>`}
+        </code>
+      </div>
+      <div className="flex items-start gap-2 text-xs text-amber-400/90 bg-amber-500/5 p-2 rounded-md border border-amber-500/15">
+        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <span>{c.pasteHeadHint}</span>
+      </div>
+    </div>
   );
 };
 

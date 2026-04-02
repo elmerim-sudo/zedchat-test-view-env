@@ -6,20 +6,28 @@ import {
   messages,
   sections,
 } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
-import { count, desc, eq, inArray } from "drizzle-orm";
+import { ensureOrganizationColumns, resolveActiveOrganizationContext } from "@/lib/organization-context";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 export async function GET() {
   try {
-    const user = await isAuthorized();
-    if (!user)
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx)
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+    // Select only required columns to stay backward-compatible
+    // even when newer metadata columns are not yet migrated.
     const bots = await db
-      .select()
+      .select({ id: chatBotMetadata.id })
       .from(chatBotMetadata)
-      .where(eq(chatBotMetadata.user_email, user.email));
+      .where(
+        and(
+          eq(chatBotMetadata.user_email, orgCtx.userEmail),
+          eq(chatBotMetadata.organization_id, orgCtx.activeOrganizationId)
+        )
+      );
     const botIds = bots?.map((b) => b.id);
 
     const ks = await db
@@ -28,7 +36,12 @@ export async function GET() {
         count: count(),
       })
       .from(knowledge_source)
-      .where(eq(knowledge_source.user_email, user.email))
+      .where(
+        and(
+          eq(knowledge_source.user_email, orgCtx.userEmail),
+          eq(knowledge_source.organization_id, orgCtx.activeOrganizationId)
+        )
+      )
       .groupBy(knowledge_source.type);
 
     const knowledgeStats = {
@@ -48,7 +61,12 @@ export async function GET() {
     const recentSections = await db
       .select()
       .from(sections)
-      .where(eq(sections.user_email, user.email));
+      .where(
+        and(
+          eq(sections.user_email, orgCtx.userEmail),
+          eq(sections.organization_id, orgCtx.activeOrganizationId)
+        )
+      );
 
     const sectionStats = {
       total: recentSections.length,
@@ -62,7 +80,12 @@ export async function GET() {
     const [totalSections] = await db
       .select({ value: count() })
       .from(sections)
-      .where(eq(sections.user_email, user.email));
+      .where(
+        and(
+          eq(sections.user_email, orgCtx.userEmail),
+          eq(sections.organization_id, orgCtx.activeOrganizationId)
+        )
+      );
     sectionStats.total = totalSections.value;
 
     let recentChats: { title: string; snippet: string; time: string }[] = [];
@@ -70,7 +93,11 @@ export async function GET() {
 
     if (botIds.length > 0) {
       const rawConvs = await db
-        .select()
+        .select({
+          id: conversation.id,
+          name: conversation.name,
+          created_at: conversation.created_at,
+        })
         .from(conversation)
         .where(inArray(conversation.chatbot_id, botIds))
         .orderBy(desc(conversation.created_at))
@@ -115,7 +142,7 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({
+    const responsePayload = {
       botId: botIds[0] || null,
       knowledge: knowledgeStats,
       sections: sectionStats,
@@ -125,7 +152,9 @@ export async function GET() {
         sections: sectionStats.total,
         conversations: totalConversations,
       },
-    });
+    };
+
+    return NextResponse.json(responsePayload);
   } catch (error) {
     console.error("Dashboard Overview Error:", error);
     return NextResponse.json(

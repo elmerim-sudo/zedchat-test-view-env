@@ -25,34 +25,34 @@ interface InitialData {
 const STEPS = [
   {
     id: "name",
-    label: "Yrityksen nimi",
-    question: "Mikä on yrityksesi nimi?",
-    description: "Tätä käytetään organisaatiosi tunnistetietona.",
+    label: "Company name",
+    question: "What is your company name?",
+    description: "This is used as your organization identifier.",
     icon: Building2,
-    placeholder: "esim. Acme Oy",
+    placeholder: "e.g. Acme Inc",
     type: "text",
     field: "businessName" as keyof InitialData,
   },
   {
     id: "website",
-    label: "Verkkosivusto",
-    question: "Mikä on verkkosivustosi URL-osoite?",
-    description: "Keräämme täältä tietoa chatbotin kouluttamista varten.",
+    label: "Website",
+    question: "What is your website URL?",
+    description: "We collect information from here to train your chatbot.",
     icon: Globe,
-    placeholder: "https://acme.fi",
+    placeholder: "https://acme.com",
     type: "url",
     field: "websiteUrl" as keyof InitialData,
   },
   {
     id: "links",
-    label: "Lisäkonteksti",
-    question: "Haluatko lisätä muita linkkejä?",
+    label: "Additional context",
+    question: "Would you like to add other links?",
     description:
-      "Lisää ulkoisia linkkejä, kuten Notion-sivuja tai ohjedokumentteja, parantaaksesi tietopohjaa.",
+      "Add external links such as Notion pages or documentation to improve your knowledge base.",
     icon: LinkIcon,
     placeholder: "https://notion.so/docs...",
     type: "textarea",
-    badge: "Valinnainen",
+    badge: "Optional",
     field: "externalLinks" as keyof InitialData,
   },
 ];
@@ -175,7 +175,7 @@ const InitialForm = () => {
       </div>
 
       <div className="fixed top-6 right-6 md:top-8 md:right-8 text-xs font-medium text-zinc-600 uppercase tracking-widest pointer-events-none fade-in">
-        Tilin käyttöönotto
+        Account setup
       </div>
 
       {isSubmitting ? (
@@ -187,10 +187,10 @@ const InitialForm = () => {
             </div>
           </div>
           <h2 className="text-2xl font-medium text-white mb-2">
-            Tallennetaan organisaation tietoja!
+            Saving organization details!
           </h2>
           <p className="text-zinc-500">
-            Skannataan {formData.websiteUrl}...
+            Scanning {formData.websiteUrl}...
           </p>
         </div>
       ) : (
@@ -215,7 +215,7 @@ const InitialForm = () => {
                 </Button>
               )}
               <span className="text-xs font-medium text-indigo-400 uppercase tracking-wider bg-indigo-500/10 border border-indigo-500/20 px-2 py-1 rounded-md">
-                Vaihe {currentStep + 1} / {STEPS.length}
+                Step {currentStep + 1} / {STEPS.length}
               </span>
             </div>
           </div>
@@ -277,9 +277,9 @@ const InitialForm = () => {
                     <span>+ Enter</span>
                   </>
                 ) : (
-                  <span>Paina Enter ↵</span>
+                  <span>Press Enter ↵</span>
                 )}
-                <span className="ml-1">jatkaaksesi</span>
+                <span className="ml-1">to continue</span>
               </div>
 
               <Button
@@ -292,7 +292,7 @@ const InitialForm = () => {
                     : "bg-white text-black hover:bg-zinc-200 hover:shadow-lg hover:shadow-white/10"
                 )}
               >
-                {currentStep === STEPS.length - 1 ? "Lähetä" : "Jatka"}
+                {currentStep === STEPS.length - 1 ? "Submit" : "Continue"}
                 {currentStep === STEPS.length - 1 ? (
                   <Sparkles className="w-4 h-4 ml-2" />
                 ) : (

@@ -1,70 +1,272 @@
 import { db } from "@/db/client";
 import { knowledge_source } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
+import {
+  ensureOrganizationColumns,
+  resolveActiveOrganizationContext,
+} from "@/lib/organization-context";
+import { mapPdfImportError } from "@/lib/map-pdf-import-error";
 import { summarizeMarkdown } from "@/lib/openAI";
+import { ensurePdfJsServerWorker } from "@/lib/pdfjs-server-worker";
 import { NextRequest, NextResponse } from "next/server";
+import { PDFParse } from "pdf-parse";
 
-export async function POST(req: NextRequest) {
-  try {
-    const user = await isAuthorized();
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+/** Keep under model context limits when summarizing for storage. */
+const MAX_CHARS_FOR_SUMMARY = 120_000;
 
-    const contentType = req.headers.get("content-type") || "";
-    let type: string;
-    let body: any = {};
+function truncateForSummary(text: string): string {
+  if (text.length <= MAX_CHARS_FOR_SUMMARY) return text;
+  return (
+    text.slice(0, MAX_CHARS_FOR_SUMMARY) +
+    "\n\n[Content truncated for processing.]"
+  );
+}
 
-    if (contentType.includes("multipart/form-data")) {
-      const formData = await req.formData();
-      type = formData.get("type") as string;
+function devDetails(message: string) {
+  return process.env.NODE_ENV !== "production" ? message : undefined;
+}
 
-      if (type === "upload") {
-        const file = formData.get("file") as File;
+function storeErrorJson(
+  status: number,
+  message: string,
+  options?: { code?: string; details?: string }
+) {
+  return NextResponse.json(
+    {
+      error: message,
+      ...(options?.code ? { code: options.code } : {}),
+      ...(options?.details ? { details: options.details } : {}),
+    },
+    { status }
+  );
+}
 
-        if (!file) {
-          return NextResponse.json(
-            { error: "No file provided" },
-            { status: 400 }
-          );
-        }
+type OrgCtx = NonNullable<
+  Awaited<ReturnType<typeof resolveActiveOrganizationContext>>
+>;
 
-        const fileContent = await file.text();
+async function storeMultipartFile(
+  formData: FormData,
+  orgCtx: OrgCtx,
+  uploadType: "upload" | "pdf"
+): Promise<NextResponse> {
+  const file = formData.get("file") as File | null;
 
-        const lines = fileContent.split("\n").filter((line) => line.trim());
-        const headers = lines[0]?.split(",").map((h) => h.trim());
-        let formattedContent: any = "";
+  if (!file || typeof (file as File).arrayBuffer !== "function") {
+    return storeErrorJson(400, "No file was uploaded.", {
+      code: "NO_FILE",
+    });
+  }
 
-        const markdown = await summarizeMarkdown(fileContent);
-        formattedContent = markdown;
+  const isPdf =
+    uploadType === "pdf" ||
+    file.name.toLowerCase().endsWith(".pdf") ||
+    String(file.type || "").toLowerCase().includes("pdf");
 
+  if (isPdf) {
+    let parser: InstanceType<typeof PDFParse> | null = null;
+    try {
+      ensurePdfJsServerWorker();
+      const buffer = Buffer.from(await file.arrayBuffer());
+      parser = new PDFParse({ data: buffer });
+      const parsedPdf = await parser.getText();
+      const pdfText = String(parsedPdf.text || "").trim();
+      if (!pdfText) {
+        return storeErrorJson(
+          400,
+          "Could not read text from this PDF. Try a text-based PDF instead of an image-only scan.",
+          { code: "PDF_NO_TEXT" }
+        );
+      }
+      const toSummarize = truncateForSummary(pdfText);
+      let formattedContent: string;
+      try {
+        formattedContent = await summarizeMarkdown(toSummarize);
+      } catch (summarizeErr) {
+        console.error("[knowledge/store] summarizeMarkdown (pdf) failed", summarizeErr);
+        return storeErrorJson(
+          502,
+          "The file was processed, but AI summarization failed. Check your OpenAI configuration or try a smaller document.",
+          {
+            code: "SUMMARIZE_FAILED",
+            details: devDetails(
+              summarizeErr instanceof Error
+                ? summarizeErr.message
+                : String(summarizeErr)
+            ),
+          }
+        );
+      }
+
+      try {
         await db.insert(knowledge_source).values({
-          user_email: user.email,
-          type: "upload",
-          name: file.name,
+          user_email: orgCtx.userEmail,
+          organization_id: orgCtx.activeOrganizationId,
+          type: "pdf",
+          name: file.name || "document.pdf",
           status: "active",
           content: formattedContent,
           meta_data: JSON.stringify({
             fileName: file.name,
             fileSize: file.size,
-            rowCount: lines.length - 1,
-            headers: headers,
+            declared_type: "pdf",
+            trusted_document: true,
+            page_count: Number(
+              parsedPdf.total || parsedPdf.pages?.length || 0
+            ),
           }),
         });
-
-        return NextResponse.json(
-          { message: "CSV file uploaded successfully" },
-          { status: 200 }
+      } catch (dbErr) {
+        console.error("[knowledge/store] DB insert (pdf) failed", dbErr);
+        return storeErrorJson(
+          500,
+          "Saving the knowledge source to the database failed.",
+          {
+            code: "DB_INSERT_FAILED",
+            details: devDetails(
+              dbErr instanceof Error ? dbErr.message : String(dbErr)
+            ),
+          }
         );
       }
-    } else {
-      body = await req.json();
-      type = body.type;
+
+      return NextResponse.json(
+        { message: "PDF knowledge uploaded successfully" },
+        { status: 200 }
+      );
+    } catch (parseErr) {
+      console.error("[knowledge/store] PDF parse failed", parseErr);
+      const mapped = mapPdfImportError(parseErr);
+      return storeErrorJson(mapped.status, mapped.message, {
+        code: mapped.code,
+        details: devDetails(
+          parseErr instanceof Error ? parseErr.message : String(parseErr)
+        ),
+      });
+    } finally {
+      if (parser) {
+        try {
+          await parser.destroy();
+        } catch {
+          /* ignore */
+        }
+      }
     }
+  }
+
+  const fileContent = await file.text();
+  if (!fileContent.trim()) {
+    return storeErrorJson(400, "This file is empty.", { code: "EMPTY_FILE" });
+  }
+
+  const lines = fileContent.split("\n").filter((line) => line.trim());
+  const headers = lines[0]?.split(",").map((h) => h.trim());
+  const toSummarize = truncateForSummary(fileContent);
+
+  let formattedContent: string;
+  try {
+    formattedContent = await summarizeMarkdown(toSummarize);
+  } catch (summarizeErr) {
+    console.error("[knowledge/store] summarizeMarkdown (upload) failed", summarizeErr);
+    return storeErrorJson(
+      502,
+      "The file was read, but AI summarization failed. Check your OpenAI configuration or try a smaller file.",
+      {
+        code: "SUMMARIZE_FAILED",
+        details: devDetails(
+          summarizeErr instanceof Error
+            ? summarizeErr.message
+            : String(summarizeErr)
+        ),
+      }
+    );
+  }
+
+  try {
+    await db.insert(knowledge_source).values({
+      user_email: orgCtx.userEmail,
+      organization_id: orgCtx.activeOrganizationId,
+      type: "upload",
+      name: file.name || "upload",
+      status: "active",
+      content: formattedContent,
+      meta_data: JSON.stringify({
+        fileName: file.name,
+        fileSize: file.size,
+        rowCount: Math.max(0, lines.length - 1),
+        headers: headers,
+      }),
+    });
+  } catch (dbErr) {
+    console.error("[knowledge/store] DB insert (upload) failed", dbErr);
+    return storeErrorJson(
+      500,
+      "Saving the knowledge source to the database failed.",
+      {
+        code: "DB_INSERT_FAILED",
+        details: devDetails(
+          dbErr instanceof Error ? dbErr.message : String(dbErr)
+        ),
+      }
+    );
+  }
+
+  return NextResponse.json(
+    { message: "File uploaded successfully" },
+    { status: 200 }
+  );
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx) {
+      return storeErrorJson(401, "You must be signed in to add knowledge.", {
+        code: "UNAUTHORIZED",
+      });
+    }
+
+    const contentType = req.headers.get("content-type") || "";
+
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await req.formData();
+      const rawType = String(formData.get("type") ?? "").trim();
+      if (rawType !== "upload" && rawType !== "pdf") {
+        return storeErrorJson(
+          400,
+          'Invalid upload request. Expected form field "type" to be "pdf" or "upload".',
+          {
+            code: "INVALID_MULTIPART_TYPE",
+            details: devDetails(`type was: ${rawType || "(empty)"}`),
+          }
+        );
+      }
+      return await storeMultipartFile(formData, orgCtx, rawType);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return storeErrorJson(400, "Invalid JSON body.", { code: "INVALID_JSON" });
+    }
+
+    const type = String(body.type ?? "").trim();
+
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[KB DEBUG] save_route_in", {
+        body,
+        sourceId: body?.id ?? null,
+        content: typeof body?.content === "string" ? body.content : null,
+        organizationId: orgCtx.activeOrganizationId,
+        userEmail: orgCtx.userEmail,
+      });
+    }
+
     if (type === "website") {
       const zenUrl = new URL("https://api.zenrows.com/v1/");
       zenUrl.searchParams.set("apikey", process.env.ZENROWS_API_KEY!);
-      zenUrl.searchParams.set("url", body.url);
+      zenUrl.searchParams.set("url", String(body.url ?? ""));
       zenUrl.searchParams.set("response_type", "markdown");
 
       const res = await fetch(zenUrl.toString(), {
@@ -75,42 +277,63 @@ export async function POST(req: NextRequest) {
 
       const html = await res.text();
 
-      if (!res.text) {
-        return NextResponse.json(
-          {
-            error: "ZenRows request failed",
-            status: res.status,
-            body: html.slice(0, 500),
-          },
-          { status: 502 }
-        );
+      if (!res.ok) {
+        return storeErrorJson(502, "Fetching the website content failed.", {
+          code: "ZENROWS_FAILED",
+          details: devDetails(`status ${res.status}: ${html.slice(0, 500)}`),
+        });
       }
 
-      const markdown = await summarizeMarkdown(html);
+      const markdown = await summarizeMarkdown(truncateForSummary(html));
 
       await db.insert(knowledge_source).values({
-        user_email: user.email,
+        user_email: orgCtx.userEmail,
+        organization_id: orgCtx.activeOrganizationId,
         type: "website",
-        name: body.url,
+        name: String(body.url ?? ""),
         status: "active",
-        source_url: body.url,
+        source_url: String(body.url ?? ""),
         content: markdown,
       });
+      if (process.env.NODE_ENV !== "production") {
+        console.info("[KB DEBUG] db_write", {
+          sourceId: body.url,
+          contentBeingSaved: markdown,
+          organizationId: orgCtx.activeOrganizationId,
+          type: "website",
+        });
+      }
     } else if (type === "text") {
-      let content = body.content;
-
-      if (body.content.length > 500) {
-        const markdown = await summarizeMarkdown(body.content);
-        content = markdown;
+      const title = String(body.title ?? "").trim();
+      const content = String(body.content ?? "");
+      if (!title) {
+        return storeErrorJson(400, "Title is required for manual text.", {
+          code: "MISSING_TITLE",
+        });
       }
 
       await db.insert(knowledge_source).values({
-        user_email: user.email,
+        user_email: orgCtx.userEmail,
+        organization_id: orgCtx.activeOrganizationId,
         type: "text",
-        name: body.title,
+        name: title,
         status: "active",
         content: content,
       });
+      if (process.env.NODE_ENV !== "production") {
+        console.info("[KB DEBUG] db_write", {
+          sourceId: title,
+          contentBeingSaved: content,
+          organizationId: orgCtx.activeOrganizationId,
+          type: "text",
+        });
+      }
+    } else {
+      return storeErrorJson(
+        400,
+        `Unsupported knowledge source type: ${type || "(empty)"}.`,
+        { code: "UNSUPPORTED_TYPE" }
+      );
     }
 
     return NextResponse.json(
@@ -119,9 +342,15 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error("Error in knowledge store:", error);
-    return NextResponse.json(
-      { error: "Internal Server Error" },
-      { status: 500 }
+    return storeErrorJson(
+      500,
+      "Something went wrong while saving the knowledge source.",
+      {
+        code: "INTERNAL",
+        details: devDetails(
+          error instanceof Error ? error.message : String(error)
+        ),
+      }
     );
   }
 }

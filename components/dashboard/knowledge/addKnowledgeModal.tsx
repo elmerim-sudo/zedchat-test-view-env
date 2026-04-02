@@ -1,5 +1,6 @@
 'use client';
 
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { AlertCircle, FileText, Globe, Loader2, Upload } from "lucide-react";
+import { useFileDrop } from "@/hooks/use-file-drop";
+import { AlertCircle, FileText, Loader2, Upload } from "lucide-react";
 import React, { useState } from "react";
 
 interface AddKnowledgeModalProps {
@@ -35,74 +37,113 @@ const AddKnowledgeModal = ({
   isLoading,
   existingSources,
 }: AddKnowledgeModalProps) => {
-  const [websiteUrl, setWebsiteUrl] = useState("");
+  const { dictionary: d } = useDashboardI18n();
+  const kb = d.dashboard.knowledgeBase;
   const [docsTitle, setDocsTitle] = useState("");
   const [docsContent, setDocsContent] = useState("");
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const validateUrl = (url: string) => {
-    try {
-      const parsed = new URL(url);
-      return ["http:", "https:"].includes(parsed.protocol);
-    } catch {
-      return false;
+  const handlePdfSelectedFiles = (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setError(kb.errPdfSize);
+      return;
     }
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setError(kb.errPdfOnly);
+      return;
+    }
+    setPdfFile(file);
+    setError(null);
   };
+
+  const handleUploadSelectedFiles = (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setError(kb.errFileSize);
+      return;
+    }
+    if (file.name.toLowerCase().endsWith(".pdf")) {
+      setError(kb.errPdfTab);
+      return;
+    }
+    setUploadedFile(file);
+    setError(null);
+  };
+
+  const pdfDrop = useFileDrop({
+    onFilesSelected: handlePdfSelectedFiles,
+    disabled: isLoading || defaultTab !== "pdf",
+  });
+  const uploadDrop = useFileDrop({
+    onFilesSelected: handleUploadSelectedFiles,
+    disabled: isLoading || defaultTab !== "upload",
+  });
 
   const handleImportWrapper = async () => {
     setError(null);
     const data: any = { type: defaultTab };
 
-    if (defaultTab === "website") {
-      if (!websiteUrl) {
-        setError("Anna verkkosivuston osoite.");
+    if (defaultTab === "pdf") {
+      if (!pdfFile) {
+        setError("Select a PDF file to upload.");
         return;
       }
-      if (!validateUrl(websiteUrl)) {
-        setError("Anna kelvollinen osoite (esim. https://esimerkki.fi).");
-        return;
-      }
-
-      const normalizedInput = websiteUrl.replace(/\/$/, "");
-      const exists = existingSources.some((source) => {
-        if (source.type !== "website" || !source.source_url) return false;
-        const normalizedSource = source.source_url.replace(/\/$/, "");
-        return normalizedSource === normalizedInput;
-      });
-
-      if (exists) {
-        setError("Tämä verkkosivusto on jo tietopankissasi.");
-        return;
-      }
-
-      data.url = websiteUrl;
+      data.file = pdfFile;
     } else if (defaultTab === "text") {
       if (!docsTitle.trim()) {
-        setError("Anna otsikko.");
+        setError(kb.errTitle);
         return;
       }
       if (!docsContent.trim()) {
-        setError("Anna sisältöä.");
+        setError(kb.errContent);
         return;
       }
       data.title = docsTitle;
       data.content = docsContent;
+      if (process.env.NODE_ENV !== "production") {
+        console.info("[KB DEBUG] editor_state", {
+          selectedSourceId: null,
+          currentEditorValue: docsContent,
+          title: docsTitle,
+          type: defaultTab,
+        });
+      }
     } else if (defaultTab === "upload") {
       if (!uploadedFile) {
-        setError("Valitse tiedosto ladattavaksi.");
+        setError(kb.errSelectFile);
         return;
       }
       data.file = uploadedFile;
     }
 
-    await onImport(data);
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[KB DEBUG] save_request", {
+        selectedSourceId: null,
+        payload: data,
+        endpoint: "/api/knowledge/store",
+        method: "POST",
+      });
+    }
 
-    setWebsiteUrl("");
-    setDocsTitle("");
-    setDocsContent("");
-    setUploadedFile(null);
-    setError(null);
+    try {
+      await onImport(data);
+      setDocsTitle("");
+      setDocsContent("");
+      setUploadedFile(null);
+      setPdfFile(null);
+      setError(null);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : kb.errSave;
+      setError(message);
+    }
   };
 
   return (
@@ -115,13 +156,13 @@ const AddKnowledgeModal = ({
     >
       <DialogContent className="sm:max-w-150 bg-[#0E0E12] border-white/10 text-zinc-100 p-0 overflow-hidden gap-0">
         <DialogHeader className="p-6 pb-2">
-          <DialogTitle>Lisää uusi lähde</DialogTitle>
+          <DialogTitle>{kb.modalTitle}</DialogTitle>
           <DialogDescription className="text-zinc-500">
-            Valitse sisältötyyppi kouluttaaksesi avustajasi.
+            {kb.modalSubtitle}
           </DialogDescription>
         </DialogHeader>
         <Tabs
-          defaultValue="website"
+          defaultValue="pdf"
           value={defaultTab}
           onValueChange={(value) => {
             setDefaultTab(value);
@@ -132,22 +173,22 @@ const AddKnowledgeModal = ({
           <div className="px-6 border-b border-white/5">
             <TabsList className="bg-transparent h-auto p-0 gap-6">
               <TabsTrigger
-                value="website"
+                value="pdf"
                 className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-indigo-500 rounded-none px-0 py-3 text-xs uppercase tracking-wider text-zinc-500 data-[state=active]:text-white transition-all focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none focus:outline-none ring-0 outline-none border-t-0 border-x-0"
               >
-                Verkkosivusto
+                {kb.tabPdfKnowledge}
               </TabsTrigger>
               <TabsTrigger
                 value="text"
                 className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-indigo-500 rounded-none px-0 py-3 text-xs uppercase tracking-wider text-zinc-500 data-[state=active]:text-white transition-all focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none focus:outline-none ring-0 outline-none border-t-0 border-x-0"
               >
-                Manuaalinen teksti
+                {kb.quickManualTitle}
               </TabsTrigger>
               <TabsTrigger
                 value="upload"
                 className="data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-indigo-500 rounded-none px-0 py-3 text-xs uppercase tracking-wider text-zinc-500 data-[state=active]:text-white transition-all focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none focus:outline-none ring-0 outline-none border-t-0 border-x-0"
               >
-                Tiedoston lataus
+                {kb.tabFileUpload}
               </TabsTrigger>
             </TabsList>
           </div>
@@ -166,30 +207,59 @@ const AddKnowledgeModal = ({
             )}
 
             <TabsContent
-              value="website"
+              value="pdf"
               className="mt-0 space-y-4 animate-in fade-in duration-300"
             >
               <div className="p-4 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-200 text-sm flex gap-3">
-                <Globe className="w-5 h-5 shrink-0" />
+                <FileText className="w-5 h-5 shrink-0" />
                 <div>
-                  <p className="font-medium">Skannaa verkkosivusto</p>
+                  <p className="font-medium">{kb.modalPdfTrustedTitle}</p>
                   <p className="text-xs text-indigo-300/80 mt-1 leading-relaxed">
-                    Anna verkkosivuston osoite laajaa skannausta varten tai lisää yksittäisen sivun linkki tarjotaksesi tarkemman kontekstin.
+                    {kb.pdfTrustedBodyLong}
                   </p>
                 </div>
               </div>
-
-              <div className="space-y-3">
-                <Label>Verkkosivun osoite *</Label>
-                <Input
-                  placeholder="https://esimerkki.fi"
-                  className="bg-white/5 border-white/10 mt-1"
-                  value={websiteUrl}
-                  onChange={(e) => {
-                    setWebsiteUrl(e.target.value);
-                    if (error) setError(null);
-                  }}
-                />
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs text-zinc-300">
+                <p className="font-medium text-white">{kb.modalBestFor}</p>
+                <p className="mt-1">{kb.modalBestForBody}</p>
+                <p className="mt-2">
+                  <span className="font-medium text-white">{kb.modalRecommended}</span> {kb.modalRecommendedBody}
+                </p>
+                <p className="mt-1">
+                  <span className="font-medium text-white">{kb.modalAvoid}</span> {kb.modalAvoidBody}
+                </p>
+              </div>
+              <input
+                type="file"
+                id="pdf-file-input"
+                accept=".pdf,application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  handlePdfSelectedFiles(Array.from(e.target.files || []));
+                }}
+              />
+              <div
+                className={`border-2 border-dashed rounded-xl h-44 flex flex-col items-center justify-center text-center p-6 transition-colors cursor-pointer ${
+                  pdfDrop.isDragActive
+                    ? "border-indigo-400/70 bg-indigo-500/10"
+                    : "border-white/10 hover:bg-white/2"
+                }`}
+                onClick={() => {
+                  document.getElementById("pdf-file-input")?.click();
+                }}
+                {...pdfDrop.dropzoneProps}
+              >
+                <div className="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center mb-4">
+                  <FileText className="w-6 h-6 text-indigo-300" />
+                </div>
+                <p className="text-sm font-medium text-white">
+                  {pdfFile
+                    ? pdfFile.name
+                    : pdfDrop.isDragActive
+                    ? "Release to upload PDF"
+                    : "Drop PDF here or click to upload"}
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">PDF (max 20 MB)</p>
               </div>
             </TabsContent>
 
@@ -200,26 +270,26 @@ const AddKnowledgeModal = ({
               <div className="p-4 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-200 text-sm flex gap-3">
                 <FileText className="w-5 h-5 shrink-0" />
                 <div>
-                  <p className="font-medium">Manuaalinen teksti</p>
+                  <p className="font-medium">{kb.manualTextCardTitle}</p>
                   <p className="text-xs text-purple-300/80 mt-1 leading-relaxed">
-                    Liitä tähän olemassa olevia UKK:ta, käytäntöjä tai sisäisiä muistiinpanoja.
+                    {kb.manualTextCardBody}
                   </p>
                 </div>
               </div>
 
               <div className="space-y-3">
-                <Label>Otsikko</Label>
+                <Label>{kb.fieldTitle}</Label>
                 <Input
-                  placeholder="esim. Palautuskäytäntö"
+                  placeholder={kb.titlePlaceholder}
                   className="bg-white/5 border-white/10"
                   value={docsTitle}
                   onChange={(e) => setDocsTitle(e.target.value)}
                 />
               </div>
               <div className="space-y-3">
-                <Label>Sisältö</Label>
+                <Label>{kb.fieldContent}</Label>
                 <Textarea
-                  placeholder="Liitä teksti tähän..."
+                  placeholder={kb.textPastePlaceholder}
                   className="bg-white/5 border-white/10 h-32 resize-none"
                   value={docsContent}
                   onChange={(e) => setDocsContent(e.target.value)}
@@ -234,34 +304,22 @@ const AddKnowledgeModal = ({
               <input
                 type="file"
                 id="csv-file-input"
-                accept=".csv,text/csv"
+                accept=".csv,text/csv,.txt,text/plain,.json,application/json"
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    // Tiedoston kokorajoitus (10 Mt)
-                    if (file.size > 10 * 1024 * 1024) {
-                      setError("Tiedoston maksimikoko on 10 Mt");
-                      return;
-                    }
-                    // Tiedostotyypin tarkistus
-                    if (
-                      !file.name.endsWith(".csv") &&
-                      file.type !== "text/csv"
-                    ) {
-                      setError("Vain CSV-tiedostot ovat sallittuja");
-                      return;
-                    }
-                    setUploadedFile(file);
-                    setError(null);
-                  }
+                  handleUploadSelectedFiles(Array.from(e.target.files || []));
                 }}
               />
               <div
-                className="border-2 border-dashed border-white/10 rounded-xl h-60 flex flex-col items-center justify-center text-center p-6 hover:bg-white/2 transition-colors cursor-pointer"
+                className={`border-2 border-dashed rounded-xl h-60 flex flex-col items-center justify-center text-center p-6 transition-colors cursor-pointer ${
+                  uploadDrop.isDragActive
+                    ? "border-emerald-400/70 bg-emerald-500/10"
+                    : "border-white/10 hover:bg-white/2"
+                }`}
                 onClick={() => {
                   document.getElementById("csv-file-input")?.click();
                 }}
+                {...uploadDrop.dropzoneProps}
               >
                 <div className="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center mb-4">
                   <Upload className="w-6 h-6 text-zinc-400" />
@@ -269,9 +327,11 @@ const AddKnowledgeModal = ({
                 <p className="text-sm font-medium text-white">
                   {uploadedFile
                     ? uploadedFile.name
-                    : "Klikkaa ladataksesi tai vedä ja pudota"}
+                    : uploadDrop.isDragActive
+                    ? kb.releaseToUpload
+                    : kb.dropFilesOrClick}
                 </p>
-                <p className="text-xs text-zinc-500 mt-1">CSV (max 10 Mt)</p>
+                <p className="text-xs text-zinc-500 mt-1">{kb.uploadFormatsLine}</p>
               </div>
             </TabsContent>
           </div>
@@ -282,7 +342,7 @@ const AddKnowledgeModal = ({
               onClick={() => setIsOpen(false)}
               className="text-zinc-400 hover:text-white hover:bg-white/5"
             >
-              Peruuta
+              {d.common.cancel}
             </Button>
             <Button
               className={`bg-white min-w-27.5 text-black hover:bg-zinc-200 ${
@@ -294,7 +354,7 @@ const AddKnowledgeModal = ({
               {isLoading ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
               ) : (
-                "Lisää lähde"
+                kb.addSource
               )}
             </Button>
           </div>

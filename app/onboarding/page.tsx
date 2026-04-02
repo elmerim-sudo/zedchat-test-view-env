@@ -9,13 +9,13 @@ function OnboardingContent() {
   const [status, setStatus] = useState("");
 
   const complete = async () => {
-    setStatus("Viimeistellään…");
+    setStatus("Finishing…");
     const res = await fetch("/api/onboarding/complete", { method: "POST" });
 
     const data = await res.json().catch(() => null);
 
     if (!res.ok) {
-      setStatus(data?.error || "Virhe. Yritä uudelleen.");
+      setStatus(data?.error || "Error. Please try again.");
       return;
     }
 
@@ -33,13 +33,13 @@ function OnboardingContent() {
         background: "white",
       }}
     >
-      <h1 style={{ fontSize: 22, marginBottom: 10 }}>Viimeistellään kirjautuminen</h1>
+      <h1 style={{ fontSize: 22, marginBottom: 10 }}>Finalizing sign in</h1>
       <p style={{ color: "#6b7280", marginBottom: 18 }}>
-        Sähköposti: <strong>{email || "—"}</strong>
+        Email: <strong>{email || "—"}</strong>
       </p>
 
       <p style={{ color: "#6b7280", marginBottom: 18 }}>
-        Haetaan organisaatio tietokannasta ja viimeistellään istunto.
+        Fetching organization from database and finalizing session.
       </p>
 
       <button
@@ -57,7 +57,7 @@ function OnboardingContent() {
           cursor: "pointer",
         }}
       >
-        Jatka dashboardiin
+        Continue to dashboard
       </button>
 
       {status && (
@@ -69,7 +69,7 @@ function OnboardingContent() {
 
 export default function OnboardingPage() {
   return (
-    <Suspense fallback={<div style={{ color: "white", padding: 24 }}>Ladataan...</div>}>
+    <Suspense fallback={<div style={{ color: "white", padding: 24 }}>Loading...</div>}>
       <OnboardingContent />
     </Suspense>
   );

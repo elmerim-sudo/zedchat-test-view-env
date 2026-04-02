@@ -33,8 +33,15 @@ export async function DELETE(
     }
 
     const email = session?.email;
+    const organizationId = session?.organization_id;
     if (!email || typeof email !== "string") {
       return NextResponse.json({ error: "Missing email in session" }, { status: 401 });
+    }
+    if (!organizationId || typeof organizationId !== "string") {
+      return NextResponse.json(
+        { error: "Missing organization_id in session" },
+        { status: 401 }
+      );
     }
 
     console.log("[DELETE SOURCE] id:", id);
@@ -45,6 +52,7 @@ export async function DELETE(
       DELETE FROM knowledge_source
       WHERE id = ${id}
         AND user_email = ${email}
+        AND organization_id = ${organizationId}
       RETURNING id
     `;
 
@@ -52,7 +60,7 @@ export async function DELETE(
 
     if (!deleted || deleted.length === 0) {
       return NextResponse.json(
-        { error: "Lähdettä ei löytynyt tai ei oikeuksia poistaa" },
+        { error: "Source not found or no permission to delete" },
         { status: 404 }
       );
     }
@@ -63,7 +71,7 @@ export async function DELETE(
 
     return NextResponse.json(
       {
-        error: "Poisto epäonnistui backendissä",
+        error: "Delete failed on backend",
         message: err?.message || String(err),
         detail: err?.detail || null,
         code: err?.code || null,

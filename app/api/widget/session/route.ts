@@ -1,26 +1,74 @@
 import { db } from "@/db/client";
-import { chatBotMetadata } from "@/db/schema";
+import { chatBotMetadata, widgets } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { SignJWT } from "jose";
+import { z } from "zod";
+
+const widgetSessionSchema = z.object({
+  widget_id: z.string().trim().min(1).max(128),
+});
+
+function resolveAllowedOrigin(originHeader: string | null): string | null {
+  const origin = String(originHeader || "").trim();
+  if (!origin) return null;
+  const csv = String(process.env.WIDGET_ALLOWED_ORIGINS || "").trim();
+  const configured = csv
+    ? csv.split(",").map((v) => v.trim()).filter(Boolean)
+    : [];
+  const defaults = [
+    process.env.NEXT_PUBLIC_WEBSITE_URI,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.NODE_ENV !== "production" ? "http://localhost:3000" : undefined,
+  ]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+  const allow = new Set([...configured, ...defaults]);
+  return allow.has(origin) ? origin : null;
+}
 
 export async function POST(req: Request) {
   try {
-    const { widget_id } = await req.json();
+    const rawBody = await req.json().catch(() => null);
+    const parsed = widgetSessionSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const { widget_id } = parsed.data;
 
     if (!widget_id) {
       return NextResponse.json({ error: "Missing widget_id" }, { status: 400 });
     }
 
-    // Verify widget exists
-    const [bot] = await db
+    // Primary: widget/chatbot id (old format)
+    let [bot] = await db
       .select()
       .from(chatBotMetadata)
       .where(eq(chatBotMetadata.id, widget_id))
       .limit(1);
 
+    // Fallback: organization shortcode in data-id
     if (!bot) {
-      return NextResponse.json({ error: "Widget not found" }, { status: 404 });
+      const [widgetRow] = await db
+        .select({ id: widgets.id })
+        .from(widgets)
+        .where(eq(widgets.organization_id, widget_id))
+        .limit(1);
+
+      if (widgetRow?.id) {
+        [bot] = await db
+          .select()
+          .from(chatBotMetadata)
+          .where(eq(chatBotMetadata.id, widgetRow.id))
+          .limit(1);
+      }
+    }
+
+    if (!bot) {
+      return NextResponse.json(
+        { error: "Widget not found for this data-id" },
+        { status: 404 }
+      );
     }
 
     const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
@@ -38,24 +86,33 @@ export async function POST(req: Request) {
       .sign(secret);
 
     const response = NextResponse.json({ token });
-    response.headers.set("Access-Control-Allow-Origin", "*");
+    const allowedOrigin = resolveAllowedOrigin(req.headers.get("origin"));
+    if (allowedOrigin) {
+      response.headers.set("Access-Control-Allow-Origin", allowedOrigin);
+      response.headers.set("Vary", "Origin");
+    }
     return response;
   } catch (error) {
     console.error("Session Error:", error);
     return NextResponse.json(
-      { error: "Internal Server Error" },
+      { error: "Something went wrong" },
       { status: 500 }
     );
   }
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: Request) {
+  const allowedOrigin = resolveAllowedOrigin(req.headers.get("origin"));
+  if (!allowedOrigin) {
+    return new NextResponse(null, { status: 403 });
+  }
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": allowedOrigin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      Vary: "Origin",
     },
   });
 }

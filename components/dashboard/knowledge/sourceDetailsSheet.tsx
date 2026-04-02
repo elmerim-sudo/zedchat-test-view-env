@@ -1,3 +1,6 @@
+"use client";
+
+import { useDashboardI18n } from "@/components/dashboard/dashboard-i18n-provider";
 import {
   Sheet,
   SheetContent,
@@ -7,7 +10,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import React, { useState } from "react";
-import { getStatusBadge, getTypeIcon } from "./knowledgeTable";
+import { getTypeIcon, KnowledgeStatusBadge } from "./knowledgeTable";
 import { Button } from "@/components/ui/button";
 
 interface SourceDetailsSheetProps {
@@ -23,15 +26,24 @@ const SourceDetailsSheet = ({
   selectedSource,
   onDeleted,
 }: SourceDetailsSheetProps) => {
+  const { dictionary: d } = useDashboardI18n();
+  const kb = d.dashboard.knowledgeBase;
   const [isDeleting, setIsDeleting] = useState(false);
 
   if (!selectedSource) return null;
+
+  if (process.env.NODE_ENV !== "production") {
+    console.info("[KB DEBUG] preview_render", {
+      selectedSourceId: selectedSource.id,
+      previewContent: selectedSource.content,
+    });
+  }
 
   const handleDelete = async () => {
     if (!selectedSource || isDeleting) return;
 
     const confirmed = window.confirm(
-      `Poistetaanko lähde "${selectedSource.name}"?`
+      kb.confirmDeleteSource.replace("{name}", selectedSource.name)
     );
     if (!confirmed) return;
 
@@ -67,7 +79,7 @@ const SourceDetailsSheet = ({
           data?.error ||
             data?.message ||
             (typeof text === "string" && text.trim()) ||
-            `Poisto epäonnistui (${res.status})`
+            `Delete failed (${res.status})`
         );
       }
 
@@ -75,8 +87,8 @@ const SourceDetailsSheet = ({
       setIsOpen(false);
       onDeleted?.(selectedSource.id);
     } catch (err: any) {
-      console.error("Poisto epäonnistui:", err);
-      alert(err?.message || "Lähteen poisto epäonnistui.");
+      console.error("Delete failed:", err);
+      alert(err?.message || kb.deleteFailed);
     } finally {
       setIsDeleting(false);
     }
@@ -93,13 +105,14 @@ const SourceDetailsSheet = ({
             </SheetTitle>
 
             <SheetDescription className="text-zinc-500">
-              {selectedSource.source_url || "Manuaalinen teksti"}
+              {selectedSource.source_url ||
+                (selectedSource.type === "pdf" ? kb.trustedPdfDoc : kb.typeText)}
             </SheetDescription>
 
             <div className="pt-2 flex gap-2">
-              {getStatusBadge(selectedSource.status as SourceStatus)}
+              <KnowledgeStatusBadge status={selectedSource.status as SourceStatus} />
               <span className="text-xs text-zinc-500 py-1 flex items-center">
-                Päivitetty{" "}
+                {kb.updated}{" "}
                 {selectedSource.last_updated &&
                   new Date(selectedSource.last_updated).toLocaleDateString()}
               </span>
@@ -109,12 +122,12 @@ const SourceDetailsSheet = ({
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
             <div className="space-y-4">
               <h4 className="text-sm font-medium text-zinc-300 uppercase tracking-wide">
-                Sisällön esikatselu
+                {kb.contentPreview}
               </h4>
 
               <div className="p-4 rounded-lg border border-white/5 bg-black/40 font-mono text-xs text-zinc-400 h-72 overflow-y-auto leading-relaxed whitespace-pre-wrap">
                 {selectedSource.content ||
-                  `# ${selectedSource.name}\n\n(No content preview available)`}
+                  `# ${selectedSource.name}\n\n${kb.noContentPreview}`}
               </div>
             </div>
           </div>
@@ -127,7 +140,7 @@ const SourceDetailsSheet = ({
               onClick={handleDelete}
               disabled={isDeleting}
             >
-              {isDeleting ? "Poistetaan..." : "Poista lähde"}
+              {isDeleting ? d.common.deleting : kb.deleteSource}
             </Button>
           </SheetFooter>
         </div>

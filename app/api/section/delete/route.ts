@@ -1,13 +1,14 @@
 import { db } from "@/db/client";
 import { sections } from "@/db/schema";
-import { isAuthorized } from "@/lib/isAuthorized";
-import { eq } from "drizzle-orm";
+import { ensureOrganizationColumns, resolveActiveOrganizationContext } from "@/lib/organization-context";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 export async function DELETE(req: Request) {
   try {
-    const user = await isAuthorized();
-    if (!user) {
+    await ensureOrganizationColumns();
+    const orgCtx = await resolveActiveOrganizationContext();
+    if (!orgCtx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -23,7 +24,13 @@ export async function DELETE(req: Request) {
     const section = await db
       .select()
       .from(sections)
-      .where(eq(sections.user_email, user.email));
+      .where(
+        and(
+          eq(sections.user_email, orgCtx.userEmail),
+          eq(sections.organization_id, orgCtx.activeOrganizationId),
+          eq(sections.id, id)
+        )
+      );
 
     if (!section) {
       return NextResponse.json(
@@ -32,7 +39,15 @@ export async function DELETE(req: Request) {
       );
     }
 
-    const response = await db.delete(sections).where(eq(sections.id, id));
+    const response = await db
+      .delete(sections)
+      .where(
+        and(
+          eq(sections.id, id),
+          eq(sections.user_email, orgCtx.userEmail),
+          eq(sections.organization_id, orgCtx.activeOrganizationId)
+        )
+      );
 
     return NextResponse.json(response);
   } catch (error) {
