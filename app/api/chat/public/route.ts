@@ -1702,8 +1702,8 @@ export async function POST(req: Request) {
     (outcomeReadiness.ready || userAcceptedPreviousOutcomeOffer(lastUserText, previousAssistantText)) &&
     (
       explicitLeadInterest ||
+      meaningfulLeadInterest ||
       explicitContactOrDemoRequest(lastUserText) ||
-      userTurnCount >= 2 ||
       userAcceptedPreviousOutcomeOffer(lastUserText, previousAssistantText)
     );
 
@@ -2002,9 +2002,9 @@ export async function POST(req: Request) {
       !hasContactInfoInCurrentUserMessage &&
       (acceptedPreviousOutcomeOffer ||
         explicitLeadInterest ||
+        meaningfulLeadInterest ||
         explicitContactOrDemoRequest(lastUserText) ||
-        userTurnCount >= 3 ||
-        substantiveUserTurnCount >= 2);
+        Boolean(salesMemory.leadQuestionFlowUnlocked));
     const deterministicQuestionAllowed =
       (shouldStartConfiguredFlowNow ||
         Boolean(salesMemory.currentLeadQuestionId) ||
@@ -2055,12 +2055,22 @@ export async function POST(req: Request) {
 
   if (!reply) {
     const mustAskFollowUp = !salesMemory.leadCaptured && !leadPersistAttemptedThisTurn;
-    const configuredLeadQuestionGuard = buildConfiguredLeadQuestionGuard({
-      gateActive,
-      activeLeadQs,
-      memory: salesMemory,
-      replyLang,
-    });
+    const configuredLeadQuestionGuard =
+      gateActive &&
+      !salesMemory.leadCaptured &&
+      (
+        Boolean(salesMemory.currentLeadQuestionId) ||
+        Boolean(salesMemory.leadQuestionFlowUnlocked) ||
+        configuredQuestionsComplete ||
+        mustAskContactCaptureNow
+      )
+        ? buildConfiguredLeadQuestionGuard({
+            gateActive,
+            activeLeadQs,
+            memory: salesMemory,
+            replyLang,
+          })
+        : "";
 
     reply = await buildModelReply({
       messages,
