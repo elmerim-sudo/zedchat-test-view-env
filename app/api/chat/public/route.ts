@@ -31,7 +31,7 @@ import { selectCtaVariant } from "@/lib/select-cta-variant";
 import { resolveWidgetCtaUrl } from "@/lib/widget-cta-url";
 import {
   extractSalesMemoryCandidate,
-  mergeSalesMemory,
+  mergeSalesMemory as mergeBaseSalesMemory,
   parseSalesMemory,
   type SalesMemory,
 } from "@/lib/extract-sales-memory";
@@ -97,6 +97,15 @@ import {
   type ChatTurnIntent,
 } from "@/lib/reply-mode";
 import { userDeclinedCurrentLeadStep } from "@/lib/lead-negative-detection";
+import {
+  computeOutcomeReadinessScore,
+  SERVICE_LIST_DRILLDOWN_MARKER,
+  extractServiceDrilldownTopic,
+  isServiceListQuestion,
+  planChatTurn,
+  shouldStayInServiceDrilldown,
+  type ChatTurnPlan,
+} from "@/lib/chat-turn-planner";
 
 /* ─────────────────────────────────────────────
    TYPES
@@ -184,6 +193,8 @@ type LeadQuestionLike = {
   required?: boolean;
 };
 
+type PendingDiscoveryFollowUpKind = "location" | "timing" | "need" | "other";
+
 type StructuredLeadAnswerType = "binary" | "timing" | "location" | "contact";
 
 type ConfiguredLeadQuestionState = {
@@ -204,15 +215,35 @@ type SmartOutcomeDecision = {
   reason: string;
 };
 
+type ConfiguredOutcomeBridgeIntent =
+  | "affirmative_acceptance"
+  | "problem_or_risk"
+  | "uncertainty"
+  | "urgency"
+  | "goal_or_preference"
+  | "declarative_state"
+  | "neutral_fallback";
+
+type ConfiguredOutcomeBridgeBuildResult = {
+  reply: string;
+  bridgeSentence: string;
+  intent: ConfiguredOutcomeBridgeIntent;
+  reason: string;
+  fallbackUsed: boolean;
+  acceptanceDetected: boolean;
+  genericRejected: boolean;
+};
+
 type TurnOrchestrationBranch =
   | "terminal_lead_capture"
   | "direct_answer_first"
   | "configured_flow"
   | "smart_outcome"
+  | "service_drilldown"
   | "discovery";
 
 type RouteSalesMemory = SalesMemory & {
-  buyingStage?: "new" | "curious" | "evaluating" | "ready" | "declined";
+  buyingStage?: SalesMemory["buyingStage"];
   discoveryEngaged?: boolean;
   microCommitmentAffirmed?: boolean;
   concreteFitDepth?: number;
@@ -228,7 +259,39 @@ type RouteSalesMemory = SalesMemory & {
   outcomeAcceptedAtTurn?: number;
   outcomeDeclinedAtTurn?: number;
   awaitingLeadContactCapture?: boolean;
+  pendingDiscoveryFollowUpKind?: PendingDiscoveryFollowUpKind;
+  pendingDiscoveryFollowUpAskedAtTurn?: number;
+  pendingDiscoveryFollowUpAnsweredAtTurn?: number;
+  serviceDrilldownTopic?: string;
+  serviceDrilldownStartedAtTurn?: number;
+  serviceDrilldownTurns?: number;
+  serviceDrilldownAnsweredOnce?: boolean;
 };
+
+function mergeSalesMemory(
+  existing: RouteSalesMemory | null | undefined,
+  incoming: Partial<RouteSalesMemory>
+): RouteSalesMemory {
+  const current = existing || {};
+  const next = incoming || {};
+  const merged = mergeBaseSalesMemory(current, next as Partial<SalesMemory>) as RouteSalesMemory;
+  const pick = <K extends keyof RouteSalesMemory>(key: K): RouteSalesMemory[K] =>
+    Object.prototype.hasOwnProperty.call(next, key) ? next[key] : current[key];
+
+  return {
+    ...merged,
+    outcomeAskedAtTurn: pick("outcomeAskedAtTurn"),
+    outcomeAcceptedAtTurn: pick("outcomeAcceptedAtTurn"),
+    outcomeDeclinedAtTurn: pick("outcomeDeclinedAtTurn"),
+    pendingDiscoveryFollowUpKind: pick("pendingDiscoveryFollowUpKind"),
+    pendingDiscoveryFollowUpAskedAtTurn: pick("pendingDiscoveryFollowUpAskedAtTurn"),
+    pendingDiscoveryFollowUpAnsweredAtTurn: pick("pendingDiscoveryFollowUpAnsweredAtTurn"),
+    serviceDrilldownTopic: pick("serviceDrilldownTopic"),
+    serviceDrilldownStartedAtTurn: pick("serviceDrilldownStartedAtTurn"),
+    serviceDrilldownTurns: pick("serviceDrilldownTurns"),
+    serviceDrilldownAnsweredOnce: pick("serviceDrilldownAnsweredOnce"),
+  };
+}
 
 assertCriticalServerEnv();
 
@@ -258,6 +321,37 @@ function sanitizeAssistantReplyForCta(params: {
   t = stripRawUrls(t);
   t = t.replace(/\s{2,}/g, " ").trim();
   return t;
+}
+
+function sanitizeFinalAssistantReply(reply: string): string {
+  let next = String(reply || "").trim();
+  if (!next) return next;
+
+  const leakPatterns = [
+    /you are trained on data up to [^.?!\n]+[.?!]?/gi,
+    /as an ai language model[^.?!\n]*[.?!]?/gi,
+    /verified_context\s*:?[^\n]*/gi,
+    /system prompt\s*:?[^\n]*/gi,
+    /developer instructions?\s*:?[^\n]*/gi,
+    /\b(source|chunk|metadata|debug)\s*:?[^\n]*/gi,
+    /\b(?:assistant|user|system|developer)\s*:\s*[^\n]*/gi,
+    /```(?:json)?[\s\S]*?```/gi,
+    /\{[\s\S]*"(?:source|chunk|metadata|debug|verified_context)"[\s\S]*\}/gi,
+    /hidden reasoning\s*:?[^\n]*/gi,
+    /chain of thought\s*:?[^\n]*/gi,
+  ];
+
+  for (const pattern of leakPatterns) {
+    next = next.replace(pattern, " ");
+  }
+
+  next = next
+    .replace(/\n{2,}/g, "\n")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s\-–—:;,.]+/g, "")
+    .trim();
+
+  return next;
 }
 
 function normalize(text: string): string {
@@ -855,7 +949,11 @@ function isClarificationOrInterruption(text: string): boolean {
 
 function hasTimingSignal(text: string): boolean {
   const n = normalize(text);
-  return /\b(today|tomorrow|tonight|this week|next week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|päivä|paiva|viikko|kuukausi|aamu|ilta|ensi|huomenna|tänään|tanaan|maanantai|tiistai|keskiviikko|torstai|perjantai|lauantai|sunnuntai|loppuviikosta|ensi viikolla)\b/i.test(n) || /\b\d{1,2}([:.]\d{2})?\b/.test(n);
+  return (
+    /\b(today|tomorrow|tonight|this week|next week|soon|as soon as possible|asap|monday|tuesday|wednesday|thursday|friday|saturday|sunday|päivä|paiva|viikko|kuukausi|aamu|ilta|ensi|huomenna|tänään|tanaan|maanantai|tiistai|keskiviikko|torstai|perjantai|lauantai|sunnuntai|loppuviikosta|ensi viikolla|kiire|kiireellinen|nopeasti|nopeesti)\b/i.test(
+      n
+    ) || /\b\d{1,2}([:.]\d{2})?\b/.test(n)
+  );
 }
 
 function hasLocationSignal(text: string): boolean {
@@ -1235,12 +1333,14 @@ function evaluateSmartOutcomeStep(params: {
   outcomeAcceptedAtTurn?: number;
   outcomeDeclinedAtTurn?: number;
   directAnswerFirstActive: boolean;
+  pendingDiscoveryFollowUpBlocksOutcome: boolean;
   leadCaptured: boolean;
 }): SmartOutcomeDecision {
   if (params.leadCaptured) return { allow: false, reason: "lead_already_captured" };
   if (params.awaitingLeadContactCapture) return { allow: false, reason: "awaiting_contact_capture" };
   if (params.currentLeadQuestionId || params.leadQuestionFlowUnlocked) return { allow: false, reason: "configured_flow_active" };
   if (params.directAnswerFirstActive) return { allow: false, reason: "direct_answer_first" };
+  if (params.pendingDiscoveryFollowUpBlocksOutcome) return { allow: false, reason: "pending_follow_up_just_answered" };
   if (params.greetingModeActive) return { allow: false, reason: "greeting_mode" };
   if (params.pureInfoModeActive) return { allow: false, reason: "pure_info_mode" };
   if (params.socialWellbeingTurn) return { allow: false, reason: "social_wellbeing" };
@@ -1305,15 +1405,304 @@ function chooseTurnOrchestrationBranch(params: {
   return "discovery";
 }
 
-function buildDeterministicConfiguredLeadQuestionReply(replyLang: "fi" | "en", questionLabel: string): string {
-  if (replyLang === "fi") return `Selvä — ${String(questionLabel || "").trim()}`;
-  return `Got it — ${String(questionLabel || "").trim()}`;
+function isAffirmativeAcceptanceBridgeCandidate(params: {
+  lastUserText: string;
+  previousAssistantText?: string;
+}): boolean {
+  const text = String(params.lastUserText || "").trim();
+  if (!text) return false;
+
+  const normalized = normalize(text);
+  const shortAffirmative =
+    Boolean(normalizeBinaryLeadAnswer(text)) ||
+    isWeakAffirmativeOnly(text) ||
+    /\b(sounds good|works for me|go ahead|let s do it|let's do it|let s go with that|let's go with that)\b/i.test(
+      normalized
+    );
+
+  if (!shortAffirmative) return false;
+
+  const previous = String(params.previousAssistantText || "").trim();
+  if (!previous) return true;
+
+  return /[?？]\s*$/.test(previous) || previousAssistantWasOutcomeLike(previous);
+}
+
+function pickDeterministicBridgeVariant(seedSource: string, variants: string[]): string {
+  if (!variants.length) return "";
+  const seed = String(seedSource || "");
+  const hash = seed.split("").reduce((sum, ch, index) => sum + ch.charCodeAt(0) * (index + 1), 0);
+  return variants[Math.abs(hash) % variants.length] || variants[0];
+}
+
+function configuredOutcomeTextForms(text: string): { normalized: string; compact: string; words: string[] } {
+  const normalized = normalize(text);
+  return {
+    normalized,
+    compact: normalizeCompact(text),
+    words: normalized.split(/\s+/).filter(Boolean),
+  };
+}
+
+function configuredOutcomeMatchesAny(params: { normalized: string; compact: string; patterns: RegExp[] }): boolean {
+  return params.patterns.some((pattern) => pattern.test(params.normalized) || pattern.test(params.compact));
+}
+
+function looksLikeMeaningfulDeclarativeState(text: string): boolean {
+  const raw = String(text || "").trim();
+  if (!raw || /[?？]/.test(raw)) return false;
+  if (isNoiseOnlyMessage(raw) || isGreetingOnlyMessage(raw) || isNeutralAcknowledgmentOnly(raw)) return false;
+  if (looksLikeBinaryAnswerText(raw)) return false;
+  if (userExpressesFactualCorrection(raw) || userExpressesConfusionOrMetaComplaint(raw)) return false;
+  if (extractContactInfo(raw).email || extractPhoneFromText(raw)) return false;
+
+  const { normalized, compact, words } = configuredOutcomeTextForms(raw);
+  if (words.length < 2 || words.length > 12) return false;
+
+  const declarativeCue =
+    /\b(on|olla|olisi|ois|voisi|näyttää|nayttaa|tuntuu|kuulostaa|looks|seems|feels|sounds|is|are|we are|we're|it is|it's)\b/i.test(
+      normalized
+    ) ||
+    /\b(mun|mulla|meillä|meilla|meidän|meidan|my|our|we|it|this|se|tää|taa)\b/i.test(normalized);
+  const stateCue = configuredOutcomeMatchesAny({
+    normalized,
+    compact,
+    patterns: [
+      /\b(huon\w*|vanh\w*|outdated|old|mess\w*|slow\w*|heavy|behind|overwhelmed|stuck|bad|poor|worn)\b/i,
+      /\b(kunnos\w*|shape|state|condition|tila\w*|tilanne\w*)\b/i,
+      /\b(need\w*|tarvi\w*|hae\w*|want\w*|prefer\w*|goal\w*|toive\w*|tavoit\w*)\b/i,
+    ],
+  });
+
+  return declarativeCue || stateCue;
+}
+
+function inferConfiguredOutcomeBridgeIntent(params: {
+  lastUserText: string;
+  previousAssistantText?: string;
+}): { intent: ConfiguredOutcomeBridgeIntent; reason: string; acceptanceDetected: boolean } {
+  const text = String(params.lastUserText || "").trim();
+  const forms = configuredOutcomeTextForms(text);
+  const acceptanceDetected = isAffirmativeAcceptanceBridgeCandidate({
+    lastUserText: params.lastUserText,
+    previousAssistantText: params.previousAssistantText,
+  });
+
+  if (acceptanceDetected) {
+    return { intent: "affirmative_acceptance", reason: "affirmative_acceptance", acceptanceDetected: true };
+  }
+
+  if (!forms.normalized) {
+    return { intent: "neutral_fallback", reason: "empty_user_text", acceptanceDetected: false };
+  }
+
+  if (
+    configuredOutcomeMatchesAny({
+      normalized: forms.normalized,
+      compact: forms.compact,
+      patterns: [
+        /\b(pelott\w*|huolett\w*|risk\w*|epäily\w*|epaily\w*|concern\w*|afraid|damage\w*|vahinko\w*)\b/i,
+        /\b(ongelm\w*|vika\w*|rikk\w*|hajon\w*|broken|notworking|failing|outdated|mess\w*|slow\w*|old|vanh\w*|huon\w*|poor|worn)\b/i,
+        /\b(kunnos\w*|condition|state|shape)\b/i,
+      ],
+    })
+  ) {
+    return { intent: "problem_or_risk", reason: "problem_or_risk_signal", acceptanceDetected: false };
+  }
+
+  if (
+    hasTimingSignal(text) ||
+    configuredOutcomeMatchesAny({
+      normalized: forms.normalized,
+      compact: forms.compact,
+      patterns: [/\b(asap|urgent\w*|soon|quick\w*|fast\w*|heti|kiire\w*|nope\w*)\b/i],
+    })
+  ) {
+    return { intent: "urgency", reason: "urgency_signal", acceptanceDetected: false };
+  }
+
+  if (
+    configuredOutcomeMatchesAny({
+      normalized: forms.normalized,
+      compact: forms.compact,
+      patterns: [
+        /\b(en tied\w*|en tii\w*|epäsel\w*|epasel\w*|epärö\w*|eparoi\w*|varma|unsure|not sure|unclear|confus\w*|don'?t know|dontknow)\b/i,
+      ],
+    })
+  ) {
+    return { intent: "uncertainty", reason: "uncertainty_signal", acceptanceDetected: false };
+  }
+
+  if (
+    configuredOutcomeMatchesAny({
+      normalized: forms.normalized,
+      compact: forms.compact,
+      patterns: [
+        /\b(halu\w*|toivo\w*|prefer\w*|goal\w*|want\w*|would like|looking for|leaning toward|hae\w*|modern\w*|premium|simple\w*|style\w*|look\w*|feel\w*|lowmaintenance|quality)\b/i,
+      ],
+    })
+  ) {
+    return { intent: "goal_or_preference", reason: "goal_or_preference_signal", acceptanceDetected: false };
+  }
+
+  if (looksLikeMeaningfulDeclarativeState(text)) {
+    return { intent: "declarative_state", reason: "meaningful_declarative_state", acceptanceDetected: false };
+  }
+
+  return { intent: "neutral_fallback", reason: "neutral_fallback", acceptanceDetected: false };
+}
+
+function buildConfiguredOutcomeBridgeSentence(params: {
+  replyLang: "fi" | "en";
+  intent: ConfiguredOutcomeBridgeIntent;
+  lastUserText: string;
+  questionLabel: string;
+}): string {
+  const fiByIntent: Record<ConfiguredOutcomeBridgeIntent, string[]> = {
+    affirmative_acceptance: ["Hyvä, tehdään niin.", "Hyvä, lähdetään siitä.", "Kuulostaa hyvältä, otetaan se tästä."],
+    problem_or_risk: [
+      "Toi kuulostaa siltä, että se kannattaa katsoa ajoissa.",
+      "Tuossa on ihan oikea huoli taustalla.",
+      "Toi on juuri sellainen juttu, joka kannattaa ottaa kiinni nyt.",
+    ],
+    uncertainty: [
+      "Ei mitään, katsotaan tätä yhdessä.",
+      "Tuossa ei tarvitse arvailla yksin.",
+      "Selkeytetään tätä niin tiedät paremmin missä mennään.",
+    ],
+    urgency: [
+      "Jos tämän haluaa liikkeelle nopeasti, tämä kannattaa ottaa saman tien kiinni.",
+      "Jos kiire painaa, tämä on hyvä katsoa heti.",
+      "Jos haluat tämän etenevän nopeasti, tämä on hyvä ottaa nyt työn alle.",
+    ],
+    goal_or_preference: [
+      "Toi kuulostaa ihan selvältä suunnalta.",
+      "Tuollainen lopputulos on ihan mahdollinen.",
+      "Nyt alkaa jo hahmottua hyvin, mitä sä haet.",
+    ],
+    declarative_state: [
+      "Nyt hahmotan paljon paremmin, missä tässä mennään.",
+      "Toi kertoo aika hyvin, millainen tilanne siellä on.",
+      "Toi antaa jo selkeän kuvan siitä, mitä tässä on vastassa.",
+    ],
+    neutral_fallback: [
+      "Toi antaa jo hyvän kuvan tilanteesta.",
+      "Toi kertoo jo aika hyvin, mihin suuntaan tätä kannattaa viedä.",
+      "Tuosta saa jo aika hyvän otteen siihen, mitä tässä tarvitaan.",
+    ],
+  };
+  const enByIntent: Record<ConfiguredOutcomeBridgeIntent, string[]> = {
+    affirmative_acceptance: ["Perfect, let's do that.", "Sounds good, let's take it from here.", "Alright, let's go with that."],
+    problem_or_risk: [
+      "That sounds like something worth checking before it gets worse.",
+      "I can see why that would be on your mind.",
+      "That does sound worth getting on top of now.",
+    ],
+    uncertainty: [
+      "No problem, we can narrow that down together.",
+      "You don't need to guess your way through that.",
+      "We can make that a lot clearer from here.",
+    ],
+    urgency: [
+      "If you want to move on this quickly, it's worth getting it lined up now.",
+      "If timing matters here, this is worth getting moving now.",
+      "If you need this done soon, it's worth locking in the next move now.",
+    ],
+    goal_or_preference: [
+      "That sounds like a solid direction.",
+      "That gives a pretty clear picture of what you're after.",
+      "That helps pin down the kind of result you want.",
+    ],
+    declarative_state: [
+      "That gives a much clearer picture of what's going on.",
+      "That already tells me a lot more about the situation.",
+      "That gives a pretty solid sense of where things stand.",
+    ],
+    neutral_fallback: [
+      "That gives a clearer picture of the situation.",
+      "That already makes the situation a lot clearer.",
+      "That gives a more solid sense of what's going on here.",
+    ],
+  };
+  const pool = params.replyLang === "fi" ? fiByIntent[params.intent] : enByIntent[params.intent];
+  return pickDeterministicBridgeVariant(`${normalizeCompact(params.lastUserText)}|${normalize(params.questionLabel)}|${params.intent}`, pool);
+}
+
+function configuredOutcomeBridgeLooksGeneric(sentence: string): boolean {
+  const raw = String(sentence || "").trim();
+  if (!raw) return true;
+  const n = normalize(raw);
+  const compact = normalizeCompact(raw);
+
+  return (
+    /^(selvä|jees|okei|ok|hyvä nosto)\b/i.test(raw) ||
+    /\b(jatketaan tästä|mennään tuolla|seuraava askel|helpompi rajata|looginen|natural step|next logical step|next sensible step|move forward|take the next step)\b/i.test(
+      n
+    ) ||
+    /\b(tuonpohjalta|helpompirajata|jatketaantasta)\b/i.test(compact)
+  );
+}
+
+function buildConfiguredOutcomeBridgeFallback(params: {
+  replyLang: "fi" | "en";
+  intent: ConfiguredOutcomeBridgeIntent;
+  lastUserText: string;
+  questionLabel: string;
+}): string {
+  const safeIntent = params.intent === "neutral_fallback" ? "declarative_state" : params.intent;
+  return buildConfiguredOutcomeBridgeSentence({
+    replyLang: params.replyLang,
+    intent: safeIntent,
+    lastUserText: `${params.lastUserText} ${params.questionLabel}`.trim(),
+    questionLabel: params.questionLabel,
+  }).trim();
+}
+
+function buildConfiguredQuestionChainReply(params: {
+  replyLang: "fi" | "en";
+  questionLabel: string;
+  lastUserText: string;
+  previousAssistantText?: string;
+}): ConfiguredOutcomeBridgeBuildResult {
+  const label = String(params.questionLabel || "").trim();
+  const intentInference = inferConfiguredOutcomeBridgeIntent({
+    lastUserText: params.lastUserText,
+    previousAssistantText: params.previousAssistantText,
+  });
+  const bridgeSentence = buildConfiguredOutcomeBridgeSentence({
+    replyLang: params.replyLang,
+    intent: intentInference.intent,
+    lastUserText: params.lastUserText,
+    questionLabel: label,
+  }).trim();
+
+  const fallbackBridge = buildConfiguredOutcomeBridgeFallback({
+    replyLang: params.replyLang,
+    intent: intentInference.intent,
+    lastUserText: params.lastUserText,
+    questionLabel: label,
+  });
+
+  const genericRejected = Boolean(bridgeSentence) && configuredOutcomeBridgeLooksGeneric(bridgeSentence);
+  const safeBridge = bridgeSentence && !genericRejected ? bridgeSentence : fallbackBridge;
+  const fallbackUsed = !bridgeSentence || genericRejected;
+  const reply = `${safeBridge} ${label}`.trim();
+
+  return {
+    reply,
+    bridgeSentence: safeBridge,
+    intent: fallbackUsed && intentInference.intent === "neutral_fallback" ? "declarative_state" : intentInference.intent,
+    reason: fallbackUsed ? `fallback_${intentInference.reason}` : intentInference.reason,
+    fallbackUsed,
+    acceptanceDetected: intentInference.acceptanceDetected,
+    genericRejected,
+  };
 }
 
 function buildDeterministicLeadContactCaptureReply(replyLang: "fi" | "en"): string {
   return replyLang === "fi"
-    ? "Mahtavaa! Heitä sposti tai puhelinnumero niin saadaan tää liikkeelle?"
-    : "Awesome! Drop your email or phone number and we'll get this rolling?";
+    ? "Jes, laita vaan sposti tai puhelinnumero, niin viedään tätä eteenpäin?"
+    : "Perfect, send your email or phone number and we'll take it from here?";
 }
 
 function previousAssistantAskedContactCapture(text: string): boolean {
@@ -1343,6 +1732,62 @@ function previousAssistantAskedLocationQuestion(text: string): boolean {
   return /\b(missä|missa|missä päin|missa pain|millä alueella|milla alueella|where are you|which area|what area|what city|which city|location)\b/i.test(
     n
   );
+}
+
+function isNeedLikeDiscoveryFollowUpText(text: string): boolean {
+  const raw = String(text || "").trim();
+  if (!raw || !/[?？]/.test(raw)) return false;
+  if (previousAssistantAskedContactCapture(raw)) return false;
+  if (previousAssistantAskedLocationQuestion(raw)) return false;
+  if (isTimingLikeLeadText(raw)) return false;
+
+  const n = normalize(raw);
+  if (!/^(mikä|mika|mitä|mita|miten|what|which|how|onko|is|are)\b/i.test(n)) return false;
+
+  return /\b(ajankohtaisin|tärkein|tärkeämpää|tarkein|tarkeampaa|huolettaa|kiire|priority|important|main thing|worries|urgent|relevant|solve|get sorted|difference|feature)\b/i.test(
+    n
+  );
+}
+
+function detectDiscoveryFollowUpKind(text: string): PendingDiscoveryFollowUpKind | null {
+  const raw = String(text || "").trim();
+  if (!raw || !/[?？]/.test(raw)) return null;
+  if (previousAssistantAskedContactCapture(raw)) return null;
+  if (isOutcomeLikeBinaryAssistantQuestion(raw) || previousAssistantWasOutcomeLike(raw)) return null;
+  if (previousAssistantAskedLocationQuestion(raw) || isLocationLikeLeadText(raw)) return "location";
+  if (isTimingLikeLeadText(raw)) return "timing";
+  if (isNeedLikeDiscoveryFollowUpText(raw)) return "need";
+  if (/^(mikä|mika|mitä|mita|miten|what|which|how|onko|is|are)\b/i.test(normalize(raw))) return "other";
+  return null;
+}
+
+function userReplyMatchesPendingDiscoveryFollowUp(params: {
+  kind?: PendingDiscoveryFollowUpKind;
+  lastUserText: string;
+}): boolean {
+  const raw = String(params.lastUserText || "").trim();
+  if (!raw) return false;
+  if (userMessageLooksLikeGenuineQuestionOrObjection(raw)) return false;
+  if (isGreetingOnlyMessage(raw) || isNoiseOnlyMessage(raw)) return false;
+  if (userExpressesFactualCorrection(raw) || userExpressesConfusionOrMetaComplaint(raw)) return false;
+
+  if (params.kind === "location") {
+    return hasLocationSignal(raw) && !extractContactInfo(raw).email && !extractPhoneFromText(raw);
+  }
+
+  if (params.kind === "timing") {
+    return hasTimingSignal(raw) && !extractContactInfo(raw).email && !extractPhoneFromText(raw);
+  }
+
+  if (params.kind === "need") {
+    return isSubstantiveFreeTextAnswer(raw) || hasRealBusinessSignal(raw, detectTurnIntent(raw) as ChatTurnIntent);
+  }
+
+  if (params.kind === "other") {
+    return raw.length >= 2;
+  }
+
+  return false;
 }
 
 function buildDeterministicNeedAfterLocationReply(replyLang: "fi" | "en"): string {
@@ -1420,6 +1865,349 @@ function buildDeterministicBusinessNarrowingQuestion(params: {
     : "What would be the most relevant thing for you right now?";
 }
 
+function isTooEarlyForOutcomeAfterSinglePainSignal(params: {
+  lastUserText: string;
+  hadPainPointBeforeThisTurn: boolean;
+  explicitLeadInterest: boolean;
+  meaningfulLeadInterest: boolean;
+  explicitContactOrDemo: boolean;
+  acceptedPreviousOutcomeOffer: boolean;
+  configuredFlowAlreadyActive: boolean;
+  currentLeadQuestionId: boolean;
+  awaitingLeadContactCapture: boolean;
+  storedValidConfiguredAnswerThisTurn: boolean;
+}): boolean {
+  if (!userDescribesProblemState(params.lastUserText)) return false;
+  if (params.hadPainPointBeforeThisTurn) return false;
+  if (params.explicitLeadInterest || params.meaningfulLeadInterest || params.explicitContactOrDemo) return false;
+  if (params.acceptedPreviousOutcomeOffer) return false;
+  if (params.configuredFlowAlreadyActive || params.currentLeadQuestionId || params.awaitingLeadContactCapture) return false;
+  if (params.storedValidConfiguredAnswerThisTurn) return false;
+  if (hasTimingSignal(params.lastUserText)) return false;
+  return true;
+}
+
+function shouldRequireHumanDiscoveryBridge(params: {
+  lastUserText: string;
+  hadPainPointBeforeThisTurn: boolean;
+  explicitLeadInterest: boolean;
+  meaningfulLeadInterest: boolean;
+  explicitContactOrDemo: boolean;
+  acceptedPreviousOutcomeOffer: boolean;
+  configuredFlowAlreadyActive: boolean;
+  currentLeadQuestionId: boolean;
+  awaitingLeadContactCapture: boolean;
+  storedValidConfiguredAnswerThisTurn: boolean;
+}): { required: boolean; reason: string } {
+  if (
+    isTooEarlyForOutcomeAfterSinglePainSignal({
+      lastUserText: params.lastUserText,
+      hadPainPointBeforeThisTurn: params.hadPainPointBeforeThisTurn,
+      explicitLeadInterest: params.explicitLeadInterest,
+      meaningfulLeadInterest: params.meaningfulLeadInterest,
+      explicitContactOrDemo: params.explicitContactOrDemo,
+      acceptedPreviousOutcomeOffer: params.acceptedPreviousOutcomeOffer,
+      configuredFlowAlreadyActive: params.configuredFlowAlreadyActive,
+      currentLeadQuestionId: params.currentLeadQuestionId,
+      awaitingLeadContactCapture: params.awaitingLeadContactCapture,
+      storedValidConfiguredAnswerThisTurn: params.storedValidConfiguredAnswerThisTurn,
+    })
+  ) {
+    return { required: true, reason: "single_pain_signal_needs_bridge" };
+  }
+
+  return { required: false, reason: "bridge_not_required" };
+}
+
+function buildHumanDiscoveryBridgeSeed(params: {
+  replyLang: "fi" | "en";
+  lastUserText: string;
+  previousAssistantText?: string;
+  turnIntent: TurnIntent;
+}): string {
+  const raw = String(params.lastUserText || "").trim();
+  const n = normalize(raw);
+
+  if (previousAssistantAskedLocationQuestion(params.previousAssistantText || "") && hasLocationSignal(raw)) {
+    return params.replyLang === "fi" ? `Okei, eli ${raw.replace(/[.!?？]+$/g, "")}.` : `Okay, so ${raw.replace(/[.!?？]+$/g, "")}.`;
+  }
+
+  if (hasTimingSignal(raw)) {
+    return params.replyLang === "fi" ? "Hyvä tietää toi aikataulu." : "Good to know the timing.";
+  }
+
+  if (userDescribesProblemState(raw)) {
+    if (/\b(katto|roof)\b/i.test(n) && /\b(huono|vanha|ikä|ika|kunto)\b/i.test(n)) {
+      return params.replyLang === "fi"
+        ? "Joo, toi kannattaa kattoo ennen ku siitä tulee isompi murhe."
+        : "Yeah, that’s usually worth checking before it turns into a bigger problem.";
+    }
+
+    if (/\b(vuoto|vuotaa|vaurio|rikki|broken|damage)\b/i.test(n)) {
+      return params.replyLang === "fi"
+        ? "Tuollainen kannattaa yleensä ottaa kiinni ajoissa."
+        : "That’s usually the kind of thing worth catching early.";
+    }
+
+    return params.replyLang === "fi"
+      ? "Tuossa kohtaa sitä alkaa ihan syystä miettiä, mihin suuntaan toi on menossa."
+      : "At that point it makes sense to start thinking where this is heading.";
+  }
+
+  if (params.turnIntent === "pricing") {
+    return params.replyLang === "fi"
+      ? "Hintaa on helpompi arvioida, kun tiedän vähän tarkemmin mitä sä painotat."
+      : "It’s easier to gauge the price once I know what you care about most.";
+  }
+
+  return params.replyLang === "fi"
+    ? "Kuulostaa siltä, että tässä on ihan oikea tarve taustalla."
+    : "Sounds like there’s a real need behind this.";
+}
+
+function humanizePreOutcomeReply(params: {
+  replyLang: "fi" | "en";
+  reply: string;
+  lastUserText: string;
+  previousAssistantText?: string;
+  turnIntent: TurnIntent;
+  branch: TurnOrchestrationBranch | null;
+  responseSource: string;
+}): { reply: string; changed: boolean; reason: string; source: string } {
+  const rawReply = String(params.reply || "").trim();
+  if (!rawReply) return { reply: rawReply, changed: false, reason: "empty_reply", source: params.responseSource };
+
+  const shouldHumanizeBranch =
+    params.branch === "discovery" ||
+    params.branch === "direct_answer_first" ||
+    params.branch === "service_drilldown";
+  const exactReplyProtected = new Set([
+    "exact_configured_question",
+    "exact_contact_capture",
+    "terminal_lead_reply",
+    "post_lead",
+    "correction",
+  ]);
+
+  if (!shouldHumanizeBranch || exactReplyProtected.has(params.responseSource) || !endsWithQuestion(rawReply)) {
+    return { reply: rawReply, changed: false, reason: "humanization_skipped", source: params.responseSource };
+  }
+
+  const sentences = rawReply
+    .replace(/\n+/g, " ")
+    .split(/(?<=[.!?。！？])\s+/)
+    .filter(Boolean);
+  let questionSentence = rawReply;
+  for (let i = sentences.length - 1; i >= 0; i -= 1) {
+    if (/[?？]\s*$/.test(sentences[i].trim())) {
+      questionSentence = sentences[i];
+      break;
+    }
+  }
+  const bridge = buildHumanDiscoveryBridgeSeed({
+    replyLang: params.replyLang,
+    lastUserText: params.lastUserText,
+    previousAssistantText: params.previousAssistantText,
+    turnIntent: params.turnIntent,
+  });
+
+  const looksMechanical =
+    /^(selvä|ymmärrän|got it|gotcha|okay|ok)\b/i.test(rawReply) ||
+    params.responseSource === "need_after_location" ||
+    params.responseSource === "social_business_narrowing" ||
+    params.responseSource === "business_narrowing" ||
+    params.responseSource === "pre_outcome_follow_up" ||
+    params.responseSource === "pain_ack_guard" ||
+    params.responseSource === "hardcoded_fallback";
+
+  if (!looksMechanical) {
+    return { reply: rawReply, changed: false, reason: "already_human_enough", source: params.responseSource };
+  }
+
+  const nextReply = truncateToTwoSentences(`${bridge} ${questionSentence}`.trim());
+  const source = params.branch === "direct_answer_first" ? "direct_answer_humanized" : "humanized_discovery";
+  return {
+    reply: nextReply,
+    changed: nextReply !== rawReply,
+    reason: looksMechanical ? "mechanical_deterministic_reply" : "pre_outcome_humanization",
+    source,
+  };
+}
+
+type PreferenceDrilldownMode =
+  | "style_preference"
+  | "practical_preference"
+  | "speed_preference"
+  | "quality_preference"
+  | "general_preference";
+
+function isPreferenceShapingSignal(text: string): { detected: boolean; mode: PreferenceDrilldownMode } {
+  const raw = String(text || "").trim();
+  if (!raw || /[?？]/.test(raw)) return { detected: false, mode: "general_preference" };
+  if (
+    isNoiseOnlyMessage(raw) ||
+    isGreetingOnlyMessage(raw) ||
+    isNeutralAcknowledgmentOnly(raw) ||
+    isWeakAffirmativeOnly(raw) ||
+    Boolean(normalizeBinaryLeadAnswer(raw)) ||
+    userExpressesFactualCorrection(raw) ||
+    userExpressesConfusionOrMetaComplaint(raw) ||
+    explicitContactOrDemoRequest(raw) ||
+    Boolean(extractContactInfo(raw).email) ||
+    Boolean(extractPhoneFromText(raw))
+  ) {
+    return { detected: false, mode: "general_preference" };
+  }
+
+  const n = normalize(raw);
+  const words = n.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 10) return { detected: false, mode: "general_preference" };
+
+  const styleLike =
+    /\b(modern|moderni|classic|klassinen|perinteinen|minimal|minimalist|simple|simpler|sleek|clean|siisti|tyyli|style|look|looks|dark|light|tumma|vaalea|colour|color|tumman)\b/i.test(
+      n
+    );
+  if (styleLike) return { detected: true, mode: "style_preference" };
+
+  const practicalLike =
+    /\b(low maintenance|maintenance|huoleton|huolett|helppo|easy|practical|käytännöll|kaytannoll|durable|kestävä|kestava|long lasting|pitkäikä|pitkaika)\b/i.test(
+      n
+    );
+  if (practicalLike) return { detected: true, mode: "practical_preference" };
+
+  const speedLike =
+    /\b(nopea|nopeasti|quick|fast|asap|simple as possible|mahdollisimman nopea)\b/i.test(n);
+  if (speedLike) return { detected: true, mode: "speed_preference" };
+
+  const qualityLike =
+    /\b(premium|laadukas|quality|high end|high-end|budget|affordable|halpa|cheap|more premium|enemmän premium|enemman premium)\b/i.test(
+      n
+    );
+  if (qualityLike) return { detected: true, mode: "quality_preference" };
+
+  const generalPreferenceCue =
+    /\b(voisi|vois|ehkä|maybe|perhaps|mieluum|min|rather|more|less|something|joku|jokin|sounds nice|looks nice|good fit|good option|hyvä|hyva|siisti)\b/i.test(
+      n
+    );
+  if (generalPreferenceCue || (words.length >= 2 && words.length <= 8 && !hasTimingSignal(raw) && !hasLocationSignal(raw))) {
+    return { detected: true, mode: "general_preference" };
+  }
+
+  return { detected: false, mode: "general_preference" };
+}
+
+function buildPreferenceDrilldownReply(params: {
+  replyLang: "fi" | "en";
+  lastUserText: string;
+  mode: PreferenceDrilldownMode;
+}): string {
+  const fiByMode: Record<PreferenceDrilldownMode, string[]> = {
+    style_preference: [
+      "Joo, toi voi antaa just oikean fiiliksen tähän. Onko sulle tärkeämpää tyyli, helppous vai että lopputulos kestää hyvin aikaa?",
+      "Jep, toi kuulostaa selvältä suunnalta. Painaako tossa eniten ulkonäkö, huolettomuus vai että valinta tuntuu pitkälläkin aikavälillä oikealta?",
+    ],
+    practical_preference: [
+      "Joo, eli haet mahdollisimman helppoa ratkaisua. Onko sulle tärkeämpää vaivattomuus, hinta vai että tämä toimii pitkään ilman säätöä?",
+      "Kuulostaa siltä, että helppous painaa tässä. Meneekö sulle tärkeimpänä huolettomuus, budjetti vai pitkä käyttöikä?",
+    ],
+    speed_preference: [
+      "Joo, eli haluat mennä tässä aika suoraviivaisesti. Painaako eniten nopeus, kustannus vai se että lopputulos osuu kunnolla maaliin?",
+      "Okei, eli tässä saa edetä ripeästi. Onko sulle tärkeämpää vauhti, helppous vai että ratkaisu kestää hyvin aikaa?",
+    ],
+    quality_preference: [
+      "Joo, eli haet enemmän laatua kuin halvinta vaihtoehtoa. Onko sulle tärkeämpää premium-fiilis, huolettomuus vai että kustannus pysyy järkevänä?",
+      "Hyvä suunta, jos haet kunnolla toimivaa lopputulosta. Painaako sulle eniten laatu, pitkä käyttöikä vai että budjetti pysyy hallussa?",
+    ],
+    general_preference: [
+      "Joo, toi on ihan varteenotettava suunta. Mikä tossa painaa eniten: hinta, helppous vai lopputulos?",
+      "Jep, toi voisi toimia hyvin. Onko sulle tärkeintä käytännöllisyys, fiilis vai että ratkaisu pysyy budjetissa?",
+    ],
+  };
+  const enByMode: Record<PreferenceDrilldownMode, string[]> = {
+    style_preference: [
+      "Yeah, that could give this exactly the right feel. What matters more to you there: the look, ease, or something that still feels right long term?",
+      "That sounds like a clear direction. Is it more about style, low hassle, or picking something that ages well?",
+    ],
+    practical_preference: [
+      "Yeah, so you're leaning toward the easiest option to live with. What matters most there: low hassle, price, or something that keeps working well over time?",
+      "Sounds like ease matters here. Is the main thing low maintenance, budget, or long-term reliability?",
+    ],
+    speed_preference: [
+      "Yeah, so you'd rather keep this moving. What matters most there: speed, cost, or making sure the end result really lands?",
+      "Okay, so this needs to move pretty cleanly. Is the bigger priority speed, simplicity, or something that holds up well over time?",
+    ],
+    quality_preference: [
+      "Yeah, so you're leaning more toward quality than the cheapest option. What matters most there: premium feel, low hassle, or keeping the cost sensible?",
+      "That makes sense if you want something solid. Is the bigger priority quality, long-term value, or staying within a tighter budget?",
+    ],
+    general_preference: [
+      "Yeah, that sounds like a solid direction. What matters most there: cost, ease, or the end result itself?",
+      "That could work well. Is the bigger priority practicality, feel, or keeping the budget under control?",
+    ],
+  };
+
+  const pool = params.replyLang === "fi" ? fiByMode[params.mode] : enByMode[params.mode];
+  return pickDeterministicBridgeVariant(`${normalize(params.lastUserText)}|${params.mode}`, pool);
+}
+
+function humanizeServiceDrilldownReply(params: {
+  replyLang: "fi" | "en";
+  reply: string;
+  lastUserText: string;
+  previousAssistantText?: string;
+  turnIntent: TurnIntent;
+  responseSource: string;
+}): {
+  reply: string;
+  changed: boolean;
+  reason: string;
+  source: string;
+  preferenceSignalDetected?: boolean;
+  chosenReplyMode?: string;
+} {
+  const preferenceSignal = isPreferenceShapingSignal(params.lastUserText);
+  const serviceFallback = preferenceSignal.detected
+    ? buildPreferenceDrilldownReply({
+        replyLang: params.replyLang,
+        lastUserText: params.lastUserText,
+        mode: preferenceSignal.mode,
+      })
+    : params.replyLang === "fi"
+    ? "Joo, otetaan sitä vähän tarkemmin. Mikä tossa painaa eniten: helppous, hinta vai lopputulos?"
+    : "Yeah, let's narrow that down a bit. What matters most there: ease, price, or the end result?";
+
+  const rawReply = String(params.reply || "").trim();
+  if (
+    isOutcomeLikeBinaryAssistantQuestion(rawReply) ||
+    /^(selvä|got it|okay|ok)\b/i.test(rawReply) ||
+    /\b(kiinnostaisiko|kinnostaisiko|kiinostaako|haluaisitko|inspection|demo|quote|arvio|tarkastus)\b/i.test(normalize(rawReply))
+  ) {
+    return {
+      reply: truncateToTwoSentences(serviceFallback),
+      changed: truncateToTwoSentences(serviceFallback) !== rawReply,
+      reason: preferenceSignal.detected ? "preference_shaping_signal" : "service_drilldown_outcome_block",
+      source: "humanized_discovery",
+      preferenceSignalDetected: preferenceSignal.detected,
+      chosenReplyMode: preferenceSignal.detected ? preferenceSignal.mode : "generic_service_drilldown",
+    };
+  }
+
+  const humanized = humanizePreOutcomeReply({
+    replyLang: params.replyLang,
+    reply: params.reply,
+    lastUserText: params.lastUserText,
+    previousAssistantText: params.previousAssistantText,
+    turnIntent: params.turnIntent,
+    branch: "service_drilldown",
+    responseSource: params.responseSource,
+  });
+  return {
+    ...humanized,
+    preferenceSignalDetected: preferenceSignal.detected,
+    chosenReplyMode: preferenceSignal.detected ? preferenceSignal.mode : "generic_service_drilldown",
+  };
+}
+
 function buildDeterministicBusinessNarrowingReply(params: {
   replyLang: "fi" | "en";
   turnIntent: TurnIntent;
@@ -1437,10 +2225,10 @@ function buildDeterministicBusinessNarrowingReply(params: {
   });
 
   if (params.socialAck) {
-    return params.replyLang === "fi" ? `Hyvä kuulla. ${q}` : `Good to hear. ${q}`;
+    return params.replyLang === "fi" ? `Hyvä. ${q}` : `Good. ${q}`;
   }
 
-  return params.replyLang === "fi" ? `Ymmärrän. ${q}` : `Got it. ${q}`;
+  return q;
 }
 
 function isSyntheticLeadCompletionLikeReply(reply: string): boolean {
@@ -1572,10 +2360,6 @@ async function buildModelReply(params: {
   postLeadWrapUpMode: boolean;
   leadCaptured: boolean;
 }): Promise<string> {
-  const asksServicesQuestion =
-    /\b(mitä palvelu|mitä palveluita|mitä te tarjo|mitä teette|what services|what do you (offer|do)|what exactly do you do)\b/i.test(
-      String(params.lastUserText || "").toLowerCase()
-    );
   const humanIdentity = `You are a warm, sharp, funny, trustworthy HUMAN salesperson in chat.
 You must sound like a real person, never like a bot or customer service macro.
 Always reply in the same language as the user.
@@ -1604,9 +2388,6 @@ STATE:
   const instructions = [
     params.socialWellbeingTurn
       ? "User just gave a social wellbeing reply. Give a warm, human acknowledgment and then ONE domain-grounded narrowing question. Do NOT jump to outcome."
-      : "",
-    asksServicesQuestion
-      ? "If the user asks what services you offer, do NOT reply with only a generic narrowing question. Answer with concrete verified service/category info first. If the exact service list is not visible in VERIFIED_CONTEXT, say that plainly and then ask one specific clarifier."
       : "",
     params.forbidOutcome
       ? "FORBIDDEN THIS TURN: do not push booking, demo, inspection, CTA, email capture, or any close. Stay in discovery."
@@ -1651,6 +2432,23 @@ export async function POST(req: Request) {
   let chosenOrchestrationBranch: TurnOrchestrationBranch | null = null;
   let chosenOrchestrationReason = "not_evaluated";
   let finalAssistantResponseSource = "not_selected";
+  let hadPainPointBeforeThisTurn = false;
+  let explicitLeadInterestForDebug = false;
+  let meaningfulLeadInterestForDebug = false;
+  let explicitContactOrDemoForDebug = false;
+  let shouldOfferOutcomeNowForDebug = false;
+  let humanDiscoveryBridgeBlockForDebug = false;
+  let plannerServiceDrilldownActiveForDebug = false;
+  let plannerOutcomeAllowedForDebug = false;
+  let plannerStepForDebug: ChatTurnPlan["step"] | null = null;
+  let plannerConfiguredFlowAllowedForDebug = false;
+  let plannerConfiguredPromptAllowedForDebug = false;
+  let plannerExactConfiguredOverrideAllowedForDebug = false;
+  let plannerContactCaptureAllowedForDebug = false;
+  let plannerStructuredPrefillAllowedForDebug = false;
+  let outcomePromotionScoreForDebug = 0;
+  let outcomePromotionDecisionForDebug = false;
+  let outcomePromotionReasonForDebug = "not_evaluated";
   const outcomeDebug = (params: {
     hypothesisId?: string;
     location?: string;
@@ -1682,9 +2480,108 @@ export async function POST(req: Request) {
         reason: chosenOrchestrationReason,
         ...params.data,
       };
-      console.log("[SMART_OUTCOME_DEBUG]", JSON.stringify(payload));
+      console.log("[SMART_REPLY_POLICY_DEBUG]", JSON.stringify(payload));
     } catch (error) {
-      console.log("[SMART_OUTCOME_DEBUG]", params.message, { error: String(error) });
+      console.log("[SMART_REPLY_POLICY_DEBUG]", params.message, { error: String(error) });
+    }
+  };
+  const plannerDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[SMART_REPLY_POLICY_DEBUG]",
+        JSON.stringify({
+          lastUserText: String(lastUserText || "").slice(0, 260),
+          previousAssistantText: String(previousAssistantText || "").slice(0, 260),
+          userTurnCount,
+          substantiveUserTurnCount,
+          explicitLeadInterest: explicitLeadInterestForDebug,
+          meaningfulLeadInterest: meaningfulLeadInterestForDebug,
+          explicitContactOrDemo: explicitContactOrDemoForDebug,
+          configuredQuestionsComplete: false,
+          leadQuestionFlowUnlocked: Boolean(salesMemory.leadQuestionFlowUnlocked),
+          currentLeadQuestionId: salesMemory.currentLeadQuestionId ?? null,
+          awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+          mustAnswerUserQuestionFirst: plannerStepForDebug === "direct_answer_then_discovery",
+          serviceDrilldownActive: plannerServiceDrilldownActiveForDebug,
+          configuredFlowAllowed: plannerConfiguredFlowAllowedForDebug,
+          configuredPromptAllowed: plannerConfiguredPromptAllowedForDebug,
+          exactConfiguredOverrideAllowed: plannerExactConfiguredOverrideAllowedForDebug,
+          outcomeAllowed: plannerOutcomeAllowedForDebug,
+          contactCaptureAllowed: plannerContactCaptureAllowedForDebug,
+          structuredPrefillAllowed: plannerStructuredPrefillAllowedForDebug,
+          finalReplySource: finalAssistantResponseSource,
+          plannerStep: plannerStepForDebug,
+          reason: chosenOrchestrationReason,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[SMART_REPLY_POLICY_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const outcomeBridgeDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[SMART_OUTCOME_BRIDGE_DEBUG]",
+        JSON.stringify({
+          plannerStep: plannerStepForDebug,
+          finalReplySource: finalAssistantResponseSource,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[SMART_OUTCOME_BRIDGE_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const outcomeBridgeGuardDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log("[SMART_OUTCOME_BRIDGE_GUARD_DEBUG]", JSON.stringify(extra || { message }));
+    } catch (error) {
+      console.log("[SMART_OUTCOME_BRIDGE_GUARD_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const configuredBridgeDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[CONFIGURED_BRIDGE_DEBUG]",
+        JSON.stringify({
+          lastUserText: String(lastUserText || "").slice(0, 260),
+          previousAssistantText: String(previousAssistantText || "").slice(0, 260),
+          replyLang,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[CONFIGURED_BRIDGE_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const configuredChainDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[CONFIGURED_CHAIN_FIX_DEBUG]",
+        JSON.stringify({
+          lastUserText: String(lastUserText || "").slice(0, 260),
+          previousAssistantText: String(previousAssistantText || "").slice(0, 260),
+          enabledConfiguredQuestionsCount: Array.isArray(activeLeadQs) ? activeLeadQs.length : 0,
+          activeLeadQsLabels: Array.isArray(activeLeadQs) ? activeLeadQs.map((q) => String(q.label || "").trim()) : [],
+          currentLeadQuestionId: salesMemory.currentLeadQuestionId ?? null,
+          nextConfiguredQuestionId: null,
+          nextConfiguredQuestionLabel: null,
+          leadQuestionAnswers: salesMemory.leadQuestionAnswers || {},
+          configuredQuestionsComplete: false,
+          contactCaptureAllowed: false,
+          branchSelected: chosenOrchestrationBranch,
+          finalReplySource: finalAssistantResponseSource,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[CONFIGURED_CHAIN_FIX_DEBUG]", message, { error: String(error) });
     }
   };
 
@@ -1880,6 +2777,7 @@ export async function POST(req: Request) {
       .limit(1);
 
     salesMemory = (parseSalesMemory(existingConv?.sales_memory_json || null) || {}) as RouteSalesMemory;
+    hadPainPointBeforeThisTurn = Boolean(salesMemory.painPoint);
 
     if (!existingConv) {
       const forwardedFor = req.headers.get("x-forwarded-for");
@@ -1915,6 +2813,9 @@ export async function POST(req: Request) {
       const gateActive = leadQuestionEmailGateActive(salesOutcomeConfig, activeLeadQs);
       const hadValidConfiguredCompletionBeforeThisTurn = areConfiguredLeadQuestionsValidlyComplete(activeLeadQs, salesMemory);
       const skipLeadAnswerApply = userExpressesFactualCorrection(lastUserText) || userExpressesConfusionOrMetaComplaint(lastUserText);
+      const structuredPrefillAllowedEarly =
+        Boolean(salesMemory.currentLeadQuestionId) ||
+        Boolean(salesMemory.awaitingLeadContactCapture);
 
       if (gateActive) {
         const declinedConfiguredLeadStep = userDeclinedCurrentLeadStep({
@@ -2057,45 +2958,56 @@ export async function POST(req: Request) {
           }
         }
 
-        const prefillResult = applyStructuredConfiguredLeadPrefills({
-          activeQs: activeLeadQs,
-          memory: salesMemory,
-          messages,
-        });
+        let nowComplete = hadValidConfiguredCompletionBeforeThisTurn;
+        let nextConfiguredQuestionId: string | null = null;
+        let nextConfiguredQuestionLabel: string | null = null;
+        let structuredPrefillAppliedCount = 0;
 
-        for (const applied of prefillResult.applied) {
-          outcomeDebug({
-            hypothesisId: "H_STRUCTURED_PREFILL",
-            location: "app/api/chat/public/route.ts:structured-prefill-candidate",
-            message: "structured prefill candidate found",
-            data: {
-              branch: "structured_prefill_candidate",
-              reason: applied.reason,
-              prefillQuestionId: applied.questionId,
-              prefillQuestionLabel: applied.questionLabel,
-              prefillAnswerType: applied.answerType,
-              prefillAnswer: applied.answer,
-              prefillSourceUserText: String(applied.sourceUserText || "").slice(0, 260),
-              prefillSourceAssistantText: String(applied.sourceAssistantText || "").slice(0, 260),
-            },
+        if (structuredPrefillAllowedEarly) {
+          const prefillResult = applyStructuredConfiguredLeadPrefills({
+            activeQs: activeLeadQs,
+            memory: salesMemory,
+            messages,
           });
-          outcomeDebug({
-            hypothesisId: "H_STRUCTURED_PREFILL",
-            location: "app/api/chat/public/route.ts:structured-prefill-applied",
-            message: "structured prefill applied",
-            data: {
-              branch: "structured_prefill_applied",
-              reason: applied.reason,
-              prefillQuestionId: applied.questionId,
-              prefillQuestionLabel: applied.questionLabel,
-              prefillAnswerType: applied.answerType,
-              prefillAnswer: applied.answer,
-            },
-          });
+
+          for (const applied of prefillResult.applied) {
+            outcomeDebug({
+              hypothesisId: "H_STRUCTURED_PREFILL",
+              location: "app/api/chat/public/route.ts:structured-prefill-candidate",
+              message: "structured prefill candidate found",
+              data: {
+                branch: "structured_prefill_candidate",
+                reason: applied.reason,
+                prefillQuestionId: applied.questionId,
+                prefillQuestionLabel: applied.questionLabel,
+                prefillAnswerType: applied.answerType,
+                prefillAnswer: applied.answer,
+                prefillSourceUserText: String(applied.sourceUserText || "").slice(0, 260),
+                prefillSourceAssistantText: String(applied.sourceAssistantText || "").slice(0, 260),
+              },
+            });
+            outcomeDebug({
+              hypothesisId: "H_STRUCTURED_PREFILL",
+              location: "app/api/chat/public/route.ts:structured-prefill-applied",
+              message: "structured prefill applied",
+              data: {
+                branch: "structured_prefill_applied",
+                reason: applied.reason,
+                prefillQuestionId: applied.questionId,
+                prefillQuestionLabel: applied.questionLabel,
+                prefillAnswerType: applied.answerType,
+                prefillAnswer: applied.answer,
+              },
+            });
+          }
+
+          salesMemory = prefillResult.memory;
+          nowComplete = prefillResult.completed;
+          nextConfiguredQuestionId = prefillResult.nextState.nextQuestion?.id ?? null;
+          nextConfiguredQuestionLabel = prefillResult.nextState.nextQuestion?.label ?? null;
+          structuredPrefillAppliedCount = prefillResult.applied.length;
         }
 
-        salesMemory = prefillResult.memory;
-        const nowComplete = prefillResult.completed;
         justCompletedConfiguredQuestionsThisTurn = !hadValidConfiguredCompletionBeforeThisTurn && nowComplete && storedValidConfiguredAnswerThisTurn;
         salesMemory = mergeSalesMemory(salesMemory, {
           leadQuestionFlowCompleted: nowComplete,
@@ -2119,9 +3031,10 @@ export async function POST(req: Request) {
             nowComplete,
             justCompletedConfiguredQuestionsThisTurn,
             storedValidConfiguredAnswerThisTurn,
-            nextConfiguredQuestionId: prefillResult.nextState.nextQuestion?.id ?? null,
-            nextConfiguredQuestionLabel: prefillResult.nextState.nextQuestion?.label ?? null,
-            structuredPrefillAppliedCount: prefillResult.applied.length,
+            nextConfiguredQuestionId,
+            nextConfiguredQuestionLabel,
+            structuredPrefillAllowedEarly,
+            structuredPrefillAppliedCount,
           },
         });
       }
@@ -2140,15 +3053,15 @@ export async function POST(req: Request) {
               emailCorrectionApplied = true;
               salesMemory = mergeSalesMemory(salesMemory, { leadCaptureEmail: emailCorr.email }) as RouteSalesMemory;
               presetAssistantReply = formatLeadEmailCorrectionReply(replyLang, emailCorr.email);
-              finalAssistantResponseSource = "lead_email_correction";
+              finalAssistantResponseSource = "correction";
             } else {
               presetAssistantReply = formatLeadEmailCorrectionFailedReply(replyLang);
-              finalAssistantResponseSource = "lead_email_correction_failed";
+              finalAssistantResponseSource = "correction";
             }
           } catch (error) {
             console.error("Lead email correction update failed:", error);
             presetAssistantReply = formatLeadEmailCorrectionFailedReply(replyLang);
-            finalAssistantResponseSource = "lead_email_correction_failed";
+            finalAssistantResponseSource = "correction";
           }
         }
       }
@@ -2160,7 +3073,10 @@ export async function POST(req: Request) {
   const activeLeadQs = getActiveLeadQuestions(salesOutcomeConfig) as LeadQuestionLike[];
   const gateActive = leadQuestionEmailGateActive(salesOutcomeConfig, activeLeadQs);
   const configuredQuestionState = getNextConfiguredLeadQuestionState(activeLeadQs, salesMemory);
-  const configuredQuestionsComplete = !configuredQuestionState.nextQuestion;
+  const nextConfiguredQuestionForChain = configuredQuestionState.nextQuestion;
+  const enabledConfiguredQuestionsCount = activeLeadQs.length;
+  const configuredQuestionsComplete = !nextConfiguredQuestionForChain;
+  const contactCaptureAllowedByChain = configuredQuestionsComplete && !nextConfiguredQuestionForChain;
   const canCaptureLeadEmail = !gateActive || configuredQuestionsComplete;
 
   const userEmailCandidate = extractContactInfo(lastUserText).email;
@@ -2177,6 +3093,13 @@ export async function POST(req: Request) {
       previousAssistantText: redactDebugText(previousAssistantText),
       userTurnCount,
       substantiveUserTurnCount,
+      pendingDiscoveryFollowUpKind: salesMemory.pendingDiscoveryFollowUpKind ?? null,
+      pendingDiscoveryFollowUpAskedAtTurn: salesMemory.pendingDiscoveryFollowUpAskedAtTurn ?? null,
+      pendingDiscoveryFollowUpAnsweredAtTurn: salesMemory.pendingDiscoveryFollowUpAnsweredAtTurn ?? null,
+      serviceDrilldownTopic: salesMemory.serviceDrilldownTopic ?? null,
+      serviceDrilldownStartedAtTurn: salesMemory.serviceDrilldownStartedAtTurn ?? null,
+      serviceDrilldownTurns: salesMemory.serviceDrilldownTurns ?? null,
+      serviceDrilldownAnsweredOnce: salesMemory.serviceDrilldownAnsweredOnce ?? null,
       currentLeadQuestionId: salesMemory.currentLeadQuestionId ?? null,
       leadQuestionAnswers: salesMemory.leadQuestionAnswers || {},
       leadQuestionsAsked: Array.isArray(salesMemory.leadQuestionsAsked) ? salesMemory.leadQuestionsAsked : [],
@@ -2184,14 +3107,87 @@ export async function POST(req: Request) {
       leadQuestionFlowPaused: Boolean(salesMemory.leadQuestionFlowPaused),
       leadQuestionFlowCompleted: Boolean(salesMemory.leadQuestionFlowCompleted),
       awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+      configuredQuestionsComplete,
       outcomeAskedAtTurn: salesMemory.outcomeAskedAtTurn ?? null,
       outcomeAcceptedAtTurn: salesMemory.outcomeAcceptedAtTurn ?? null,
       outcomeDeclinedAtTurn: salesMemory.outcomeDeclinedAtTurn ?? null,
       chosenBranch: chosenOrchestrationBranch,
       reason: chosenOrchestrationReason,
       responseSource: finalAssistantResponseSource,
+      serviceDrilldownActive: plannerServiceDrilldownActiveForDebug,
+      outcomeAllowed: plannerOutcomeAllowedForDebug,
       ...extra,
     };
+  };
+
+  configuredChainDebug("authoritative configured chain state", {
+    enabledConfiguredQuestionsCount,
+    nextConfiguredQuestionId: nextConfiguredQuestionForChain?.id ?? null,
+    nextConfiguredQuestionLabel: nextConfiguredQuestionForChain?.label ?? null,
+    configuredQuestionsComplete,
+    contactCaptureAllowed: contactCaptureAllowedByChain,
+    branchSelected: chosenOrchestrationBranch,
+  });
+
+  const humanDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[SMART_HUMAN_DEBUG]",
+        JSON.stringify({
+          ...debugLeadState(extra),
+          message,
+          explicitLeadInterest: explicitLeadInterestForDebug,
+          meaningfulLeadInterest: meaningfulLeadInterestForDebug,
+          explicitContactOrDemo: explicitContactOrDemoForDebug,
+          shouldOfferOutcomeNow: shouldOfferOutcomeNowForDebug,
+          humanDiscoveryBridgeBlock: humanDiscoveryBridgeBlockForDebug,
+          finalReplySource: finalAssistantResponseSource,
+        })
+      );
+    } catch (error) {
+      console.log("[SMART_HUMAN_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const preferenceDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[SMART_PREFERENCE_DEBUG]",
+        JSON.stringify({
+          lastUserText: String(lastUserText || "").slice(0, 260),
+          plannerStep: plannerStepForDebug,
+          finalReplySource: finalAssistantResponseSource,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[SMART_PREFERENCE_DEBUG]", message, { error: String(error) });
+    }
+  };
+  const outcomePromotionDebug = (message: string, extra?: Record<string, unknown>) => {
+    if (!isDev) return;
+    try {
+      console.log(
+        "[SMART_OUTCOME_PROMOTION_DEBUG]",
+        JSON.stringify({
+          userTurnCount,
+          substantiveUserTurnCount,
+          discoveryEngaged: Boolean(salesMemory.discoveryEngaged),
+          concreteFitDepth: salesMemory.concreteFitDepth ?? 0,
+          meaningfulLeadInterest: meaningfulLeadInterestForDebug,
+          explicitLeadInterest: explicitLeadInterestForDebug,
+          explicitContactOrDemo: explicitContactOrDemoForDebug,
+          computedReadinessScore: outcomePromotionScoreForDebug,
+          promotionDecision: outcomePromotionDecisionForDebug,
+          plannerStep: plannerStepForDebug,
+          reason: outcomePromotionReasonForDebug,
+          ...extra,
+        })
+      );
+    } catch (error) {
+      console.log("[SMART_OUTCOME_PROMOTION_DEBUG]", message, { error: String(error) });
+    }
   };
 
   let context = "";
@@ -2285,7 +3281,7 @@ export async function POST(req: Request) {
     !isPostLeadSubstantiveNewTopic(lastUserText)
   ) {
     presetAssistantReply = choosePostLeadPoliteClosingReply(replyLang, sessionId!);
-    finalAssistantResponseSource = "post_lead_wrap_up";
+    finalAssistantResponseSource = "post_lead";
   }
 
   userTurnCount = Array.isArray(messages) ? messages.filter((m) => m.role === "user").length : 0;
@@ -2294,6 +3290,9 @@ export async function POST(req: Request) {
   const meaningfulLeadInterest =
     !isNeutralAcknowledgmentOnly(lastUserText) && userShowsMeaningfulLeadInterest(lastUserText);
   const explicitContactOrDemo = explicitContactOrDemoRequest(lastUserText);
+  explicitLeadInterestForDebug = explicitLeadInterest;
+  meaningfulLeadInterestForDebug = meaningfulLeadInterest;
+  explicitContactOrDemoForDebug = explicitContactOrDemo;
   const userCorrectionActive = userExpressesFactualCorrection(lastUserText);
   const confusionRecoveryActive = userExpressesConfusionOrMetaComplaint(lastUserText);
   const greetingModeActive =
@@ -2310,6 +3309,81 @@ export async function POST(req: Request) {
     !explicitContactOrDemo &&
     !explicitLeadInterest;
   const noiseUserMessage = isNoiseOnlyMessage(lastUserText);
+  const configuredFlowAlreadyActive =
+    salesOutcomeConfig.mode === "lead" &&
+    gateActive &&
+    !salesMemory.leadCaptured &&
+    !Boolean(salesMemory.leadQuestionFlowPaused) &&
+    (Boolean(salesMemory.currentLeadQuestionId) ||
+      Boolean(salesMemory.leadQuestionFlowUnlocked) ||
+      Boolean(salesMemory.awaitingLeadContactCapture) ||
+      (Array.isArray(salesMemory.leadQuestionsAsked) && salesMemory.leadQuestionsAsked.length > 0) ||
+      Object.keys(salesMemory.leadQuestionAnswers || {}).length > 0);
+  const pendingDiscoveryFollowUpRecentlyAsked =
+    typeof salesMemory.pendingDiscoveryFollowUpAskedAtTurn === "number" &&
+    userTurnCount === salesMemory.pendingDiscoveryFollowUpAskedAtTurn + 1;
+  const pendingDiscoveryFollowUpMatched =
+    pendingDiscoveryFollowUpRecentlyAsked &&
+    userReplyMatchesPendingDiscoveryFollowUp({
+      kind: salesMemory.pendingDiscoveryFollowUpKind,
+      lastUserText,
+    });
+  const explicitLeadSignalOverridesFollowUpBlock =
+    pendingDiscoveryFollowUpMatched && (explicitLeadInterest || meaningfulLeadInterest || explicitContactOrDemo);
+  const pendingDiscoveryFollowUpBlocksOutcome =
+    pendingDiscoveryFollowUpMatched &&
+    salesMemory.pendingDiscoveryFollowUpKind !== "need" &&
+    !explicitLeadSignalOverridesFollowUpBlock &&
+    !configuredFlowAlreadyActive;
+
+  if (pendingDiscoveryFollowUpMatched) {
+    salesMemory = {
+      ...salesMemory,
+      pendingDiscoveryFollowUpAnsweredAtTurn: userTurnCount,
+    } as RouteSalesMemory;
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:pending-follow-up-matched",
+      message: "structured reply matched to pending follow-up",
+      data: debugLeadState({
+        branch: "pending_follow_up_matched",
+        reason: salesMemory.pendingDiscoveryFollowUpKind || "unknown",
+      }),
+    });
+  }
+
+  if (configuredFlowAlreadyActive && salesMemory.pendingDiscoveryFollowUpKind) {
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:pending-follow-up-configured-skip",
+      message: "configured flow active, follow-up block skipped",
+      data: debugLeadState({
+        branch: "configured_flow_active",
+        reason: "configured_flow_already_active",
+      }),
+    });
+  } else if (explicitLeadSignalOverridesFollowUpBlock) {
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:pending-follow-up-explicit-override",
+      message: "explicit lead signal overrides follow-up block",
+      data: debugLeadState({
+        branch: "pending_follow_up_override",
+        reason: "explicit_lead_signal",
+      }),
+    });
+  } else if (pendingDiscoveryFollowUpBlocksOutcome) {
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:pending-follow-up-block",
+      message: "outcome blocked because follow-up just answered",
+      data: debugLeadState({
+        branch: "pending_follow_up_block",
+        reason: salesMemory.pendingDiscoveryFollowUpKind || "pending_follow_up_just_answered",
+      }),
+    });
+  }
+
   const directAnswerFirstNeeded =
     lastMessage?.role === "user" &&
     !salesMemory.leadCaptured &&
@@ -2331,6 +3405,10 @@ export async function POST(req: Request) {
       message: "direct-answer-first activated",
       data: debugLeadState({ branch: "direct_answer_first" }),
     });
+    humanDebug("direct answer first active", {
+      branch: "direct_answer_first",
+      reason: "direct_answer_first",
+    });
   }
 
   const { focus: inferredDiscoveryFocus, known: discoveryKnown } = inferDiscoveryFocus({
@@ -2344,6 +3422,54 @@ export async function POST(req: Request) {
     previousAssistantWasOutcomeLike(previousAssistantText) && isSoftOutcomeDecline(lastUserText);
   const hasRealBusinessSignalNow = hasRealBusinessSignal(lastUserText, turnIntent as ChatTurnIntent);
   const userDescribesProblemStateNow = userDescribesProblemState(lastUserText);
+  const urgencyOrTimelineSignalNow = hasTimingSignal(lastUserText);
+  const preferenceSignalNow = isPreferenceShapingSignal(lastUserText).detected;
+  const locationOnlySignal =
+    hasLocationSignal(lastUserText) &&
+    !/[?？]/.test(lastUserText) &&
+    !userDescribesProblemStateNow &&
+    !urgencyOrTimelineSignalNow &&
+    !explicitLeadInterest &&
+    !meaningfulLeadInterest &&
+    !explicitContactOrDemo &&
+    !acceptedPreviousOutcomeOffer &&
+    !storedValidConfiguredAnswerThisTurn;
+  const newBusinessDetailThisTurn =
+    urgencyOrTimelineSignalNow ||
+    (hasLocationSignal(lastUserText) && !userDescribesProblemStateNow) ||
+    ["pricing", "features", "how_it_works", "comparison", "objection"].includes(turnIntent);
+  const countsTowardDiscoveryReadiness =
+    !userCorrectionActive &&
+    !confusionRecoveryActive &&
+    !greetingModeActive &&
+    !socialWellbeingTurn &&
+    !noiseUserMessage &&
+    lastUserText.trim().length >= 12;
+  const projectedDiscoveryEngaged = Boolean(salesMemory.discoveryEngaged) || countsTowardDiscoveryReadiness;
+  const projectedConcreteFitDepth = Math.min(
+    20,
+    (salesMemory.concreteFitDepth ?? 0) + (countsTowardDiscoveryReadiness ? 1 : 0)
+  );
+  const humanDiscoveryBridgeDecision = shouldRequireHumanDiscoveryBridge({
+    lastUserText,
+    hadPainPointBeforeThisTurn,
+    explicitLeadInterest,
+    meaningfulLeadInterest,
+    explicitContactOrDemo,
+    acceptedPreviousOutcomeOffer,
+    configuredFlowAlreadyActive,
+    currentLeadQuestionId: Boolean(salesMemory.currentLeadQuestionId),
+    awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+    storedValidConfiguredAnswerThisTurn,
+  });
+  const humanDiscoveryBridgeBlock = humanDiscoveryBridgeDecision.required;
+  humanDiscoveryBridgeBlockForDebug = humanDiscoveryBridgeBlock;
+  if (humanDiscoveryBridgeBlock) {
+    humanDebug("outcome blocked because single pain signal needs bridge", {
+      branch: "discovery",
+      reason: humanDiscoveryBridgeDecision.reason,
+    });
+  }
 
   const outcomeReadiness = evaluateOutcomeReadiness({
     lastUserText,
@@ -2395,29 +3521,156 @@ export async function POST(req: Request) {
     outcomeAcceptedAtTurn: salesMemory.outcomeAcceptedAtTurn,
     outcomeDeclinedAtTurn: salesMemory.outcomeDeclinedAtTurn,
     directAnswerFirstActive,
+    pendingDiscoveryFollowUpBlocksOutcome,
     leadCaptured: Boolean(salesMemory.leadCaptured),
   });
-  const shouldOfferOutcomeNow = smartOutcomeDecision.allow;
+  const serviceDrilldownPreDecision = shouldStayInServiceDrilldown({
+    lastUserText,
+    previousAssistantText,
+    userTurnCount,
+    substantiveUserTurnCount,
+    explicitLeadInterest,
+    meaningfulLeadInterest,
+    explicitContactOrDemo,
+    greetingModeActive,
+    pureInfoModeActive,
+    socialWellbeingTurn,
+    userCorrectionActive,
+    confusionRecoveryActive,
+    postLeadReplyReady: false,
+    correctionReplyReady: false,
+    leadCaptured: Boolean(salesMemory.leadCaptured),
+    validContactDetected: false,
+    canPersistContactNow: false,
+    directAnswerFirstActive,
+    configuredFlowActive: configuredFlowAlreadyActive,
+    configuredQuestionsComplete,
+    shouldAskContactCaptureNow: false,
+    awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+    leadQuestionFlowUnlocked: Boolean(salesMemory.leadQuestionFlowUnlocked),
+    currentLeadQuestionId: salesMemory.currentLeadQuestionId ?? null,
+    nextConfiguredQuestionId: configuredQuestionState.nextQuestion?.id ?? null,
+    nextConfiguredQuestionLabel: configuredQuestionState.nextQuestion?.label ?? null,
+    shouldOfferOutcomeNow: false,
+    pendingDiscoveryFollowUpBlocksOutcome,
+    humanDiscoveryBridgeBlock,
+    acceptedPreviousOutcomeOffer,
+    hasRealBusinessSignal: hasRealBusinessSignalNow,
+    userDescribesProblemState: userDescribesProblemStateNow,
+    urgencyOrTimingSignal: urgencyOrTimelineSignalNow,
+    concreteFitDepth: projectedConcreteFitDepth,
+    preferenceSignal: preferenceSignalNow,
+    discoveryEngaged: projectedDiscoveryEngaged,
+    storedValidConfiguredAnswerThisTurn,
+    serviceDrilldownTopic: salesMemory.serviceDrilldownTopic ?? null,
+    serviceDrilldownStartedAtTurn: salesMemory.serviceDrilldownStartedAtTurn ?? null,
+    serviceDrilldownTurns: salesMemory.serviceDrilldownTurns ?? null,
+    serviceDrilldownAnsweredOnce: salesMemory.serviceDrilldownAnsweredOnce ?? null,
+    locationOnlySignal: false,
+    serviceSubtopicOnlySignal: false,
+    firstProblemSignal: false,
+  });
+  const serviceSubtopicOnlySignal =
+    serviceDrilldownPreDecision.active &&
+    !explicitLeadInterest &&
+    !meaningfulLeadInterest &&
+    !explicitContactOrDemo &&
+    !acceptedPreviousOutcomeOffer &&
+    !storedValidConfiguredAnswerThisTurn &&
+    !userDescribesProblemStateNow &&
+    !urgencyOrTimelineSignalNow &&
+    !preferenceSignalNow;
+  const firstProblemSignal =
+    userDescribesProblemStateNow &&
+    !hadPainPointBeforeThisTurn &&
+    !explicitLeadInterest &&
+    !meaningfulLeadInterest &&
+    !explicitContactOrDemo &&
+    !acceptedPreviousOutcomeOffer &&
+    substantiveUserTurnCount < 3;
+  const projectedServiceDrilldownTurns = serviceDrilldownPreDecision.active
+    ? Math.min(4, (salesMemory.serviceDrilldownTurns ?? 0) + 1)
+    : salesMemory.serviceDrilldownTurns ?? 0;
+  const outcomePromotionDecision = computeOutcomeReadinessScore({
+    userTurnCount,
+    substantiveUserTurnCount,
+    concreteFitDepth: projectedConcreteFitDepth,
+    discoveryEngaged: projectedDiscoveryEngaged,
+    meaningfulLeadInterest,
+    explicitLeadInterest,
+    explicitContactOrDemo,
+    acceptedPreviousOutcomeOffer,
+    urgencyOrTimingSignal: urgencyOrTimelineSignalNow,
+    problemSignal: userDescribesProblemStateNow,
+    preferenceSignal: preferenceSignalNow,
+    serviceDrilldownActive: serviceDrilldownPreDecision.active,
+    serviceDrilldownTurns: projectedServiceDrilldownTurns,
+    greetingModeActive,
+    pureInfoModeActive,
+    socialWellbeingTurn,
+    directAnswerFirstActive,
+    pendingDiscoveryFollowUpBlocksOutcome,
+    humanDiscoveryBridgeBlock,
+    locationOnlySignal,
+    serviceSubtopicOnlySignal,
+    firstProblemSignal,
+    leadCaptured: Boolean(salesMemory.leadCaptured),
+    awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+  });
+  outcomePromotionScoreForDebug = outcomePromotionDecision.score;
+  outcomePromotionDecisionForDebug = outcomePromotionDecision.ready;
+  outcomePromotionReasonForDebug = outcomePromotionDecision.reason;
+  outcomePromotionDebug("outcome promotion evaluated", {
+    discoveryEngaged: projectedDiscoveryEngaged,
+    concreteFitDepth: projectedConcreteFitDepth,
+    urgencySignal: urgencyOrTimelineSignalNow,
+    problemSignal: userDescribesProblemStateNow,
+    preferenceSignal: preferenceSignalNow,
+    serviceDrilldownActive: serviceDrilldownPreDecision.active,
+    serviceDrilldownTurns: projectedServiceDrilldownTurns,
+    computedReadinessScore: outcomePromotionDecision.score,
+    promotionDecision: outcomePromotionDecision.ready,
+    reason: outcomePromotionDecision.reason,
+  });
+  const strictOutcomeEligibilityMet =
+    acceptedPreviousOutcomeOffer ||
+    explicitLeadInterest ||
+    explicitContactOrDemo ||
+    configuredFlowAlreadyActive ||
+    outcomePromotionDecision.ready ||
+    (smartOutcomeDecision.allow &&
+      (!serviceDrilldownPreDecision.active || outcomePromotionDecision.ready) &&
+      !humanDiscoveryBridgeBlock &&
+      (substantiveUserTurnCount >= 3 ||
+        (hadPainPointBeforeThisTurn && newBusinessDetailThisTurn) ||
+        urgencyOrTimelineSignalNow ||
+        meaningfulLeadInterest));
+  const shouldOfferOutcomeNow = strictOutcomeEligibilityMet;
+  shouldOfferOutcomeNowForDebug = shouldOfferOutcomeNow;
 
   const businessProgressSignal =
     outcomeReadiness.ready &&
     !socialWellbeingTurn &&
     (substantiveUserTurnCount >= 2 || Boolean(salesMemory.discoveryEngaged) || shouldOfferOutcomeAfterOpeningNow);
+  const multiTurnReadinessSignal =
+    substantiveUserTurnCount >= 3 && (projectedDiscoveryEngaged || meaningfulLeadInterest || outcomePromotionDecision.ready);
 
   const shouldUnlockLeadFlow =
     salesOutcomeConfig.mode === "lead" &&
     gateActive &&
     !salesMemory.leadCaptured &&
     !directAnswerFirstActive &&
+    !pendingDiscoveryFollowUpBlocksOutcome &&
+    (!serviceDrilldownPreDecision.active || outcomePromotionDecision.ready) &&
+    !humanDiscoveryBridgeBlock &&
     !socialWellbeingTurn &&
-    (outcomeReadiness.ready || acceptedPreviousOutcomeOffer) &&
+    (outcomeReadiness.ready || acceptedPreviousOutcomeOffer || multiTurnReadinessSignal || outcomePromotionDecision.ready) &&
     (
       explicitLeadInterest ||
-      meaningfulLeadInterest ||
       explicitContactOrDemo ||
       acceptedPreviousOutcomeOffer ||
-      shouldOfferOutcomeNow ||
-      businessProgressSignal
+      multiTurnReadinessSignal ||
+      outcomePromotionDecision.ready
     );
 
   if (lastMessage?.role === "user") {
@@ -2482,6 +3735,9 @@ export async function POST(req: Request) {
       shouldOfferOutcomeAfterOpeningNow,
       shouldOfferOutcomeNow,
       businessProgressSignal,
+      outcomePromotionScore: outcomePromotionDecision.score,
+      outcomePromotionDecision: outcomePromotionDecision.ready,
+      outcomePromotionReason: outcomePromotionDecision.reason,
       outcomeReadinessReady: outcomeReadiness.ready,
       outcomeReadinessReason: outcomeReadiness.reason,
       leadQuestionFlowUnlocked: Boolean(salesMemory.leadQuestionFlowUnlocked),
@@ -2513,18 +3769,330 @@ export async function POST(req: Request) {
     },
   });
 
-  // EARLY LEAD CAPTURE PERSIST — never let model override this path.
-  if (
+  const canPersistContactNow =
     lastMessage?.role === "user" &&
     salesOutcomeConfig.enabled &&
     salesOutcomeConfig.mode === "lead" &&
     !salesMemory.leadCaptured &&
-    (canCaptureLeadEmail || Boolean(salesMemory.awaitingLeadContactCapture) || previousAssistantAskedContactCapture(previousAssistantText))
-  ) {
-    const captureEmail = userEmailCandidate && isValidEmail(userEmailCandidate) ? userEmailCandidate : null;
-    const capturePhone = !captureEmail && userPhoneCandidate && isValidPhone(userPhoneCandidate) ? userPhoneCandidate : null;
-    const contactToCapture = captureEmail || (capturePhone ? `${capturePhone.replace(/[\s\-().]/g, "")}@phone.lead` : null);
+    (canCaptureLeadEmail || Boolean(salesMemory.awaitingLeadContactCapture) || previousAssistantAskedContactCapture(previousAssistantText));
+  const captureEmail = userEmailCandidate && isValidEmail(userEmailCandidate) ? userEmailCandidate : null;
+  const capturePhone = !captureEmail && userPhoneCandidate && isValidPhone(userPhoneCandidate) ? userPhoneCandidate : null;
+  const contactToCapture = captureEmail || (capturePhone ? `${capturePhone.replace(/[\s\-().]/g, "")}@phone.lead` : null);
+  const validContactDetected = Boolean(contactToCapture);
+  const shouldAskContactCaptureNowCandidate =
+    lastMessage?.role === "user" &&
+    salesOutcomeConfig.mode === "lead" &&
+    gateActive &&
+    !salesMemory.leadCaptured &&
+    contactCaptureAllowedByChain &&
+    !hasContactInfoInCurrentUserMessage &&
+    !userCorrectionActive &&
+    !confusionRecoveryActive &&
+    !presetAssistantReply &&
+    !leadPersistAttemptedThisTurn;
 
+  const configuredFlowInProgressCandidate =
+    salesOutcomeConfig.mode === "lead" &&
+    gateActive &&
+    !salesMemory.leadCaptured &&
+    !Boolean(salesMemory.leadQuestionFlowPaused) &&
+    (shouldAskContactCaptureNowCandidate ||
+      Boolean(salesMemory.currentLeadQuestionId) ||
+      Boolean(salesMemory.awaitingLeadContactCapture) ||
+      acceptedPreviousOutcomeOffer ||
+      explicitLeadInterest ||
+      explicitContactOrDemo ||
+      outcomePromotionDecision.ready ||
+      (Boolean(salesMemory.leadQuestionFlowUnlocked) && multiTurnReadinessSignal) ||
+      storedValidConfiguredAnswerThisTurn ||
+      (Array.isArray(salesMemory.leadQuestionsAsked) && salesMemory.leadQuestionsAsked.length > 0) ||
+      Object.keys(salesMemory.leadQuestionAnswers || {}).length > 0);
+  const postLeadReplyReady = Boolean(presetAssistantReply) && finalAssistantResponseSource === "post_lead";
+  const correctionReplyReady = Boolean(presetAssistantReply) && finalAssistantResponseSource === "correction";
+
+  const plannerDecision = planChatTurn({
+    lastUserText,
+    previousAssistantText,
+    userTurnCount,
+    substantiveUserTurnCount,
+    concreteFitDepth: projectedConcreteFitDepth,
+    explicitLeadInterest,
+    meaningfulLeadInterest,
+    explicitContactOrDemo,
+    greetingModeActive,
+    pureInfoModeActive,
+    socialWellbeingTurn,
+    userCorrectionActive,
+    confusionRecoveryActive,
+    postLeadReplyReady,
+    correctionReplyReady,
+    leadCaptured: Boolean(salesMemory.leadCaptured),
+    validContactDetected,
+    canPersistContactNow,
+    directAnswerFirstActive,
+    configuredFlowActive: configuredFlowInProgressCandidate,
+    configuredQuestionsComplete,
+    shouldAskContactCaptureNow: shouldAskContactCaptureNowCandidate,
+    awaitingLeadContactCapture: Boolean(salesMemory.awaitingLeadContactCapture),
+    leadQuestionFlowUnlocked: Boolean(salesMemory.leadQuestionFlowUnlocked),
+    currentLeadQuestionId: salesMemory.currentLeadQuestionId ?? null,
+    nextConfiguredQuestionId: nextConfiguredQuestionForChain?.id ?? null,
+    nextConfiguredQuestionLabel: nextConfiguredQuestionForChain?.label ?? null,
+    shouldOfferOutcomeNow,
+    pendingDiscoveryFollowUpBlocksOutcome,
+    humanDiscoveryBridgeBlock,
+    acceptedPreviousOutcomeOffer,
+    hasRealBusinessSignal: hasRealBusinessSignalNow,
+    userDescribesProblemState: userDescribesProblemStateNow,
+    urgencyOrTimingSignal: urgencyOrTimelineSignalNow,
+    preferenceSignal: preferenceSignalNow,
+    discoveryEngaged: Boolean(salesMemory.discoveryEngaged),
+    storedValidConfiguredAnswerThisTurn,
+    serviceDrilldownTopic: salesMemory.serviceDrilldownTopic ?? null,
+    serviceDrilldownStartedAtTurn: salesMemory.serviceDrilldownStartedAtTurn ?? null,
+    serviceDrilldownTurns: salesMemory.serviceDrilldownTurns ?? null,
+    serviceDrilldownAnsweredOnce: salesMemory.serviceDrilldownAnsweredOnce ?? null,
+    locationOnlySignal,
+    serviceSubtopicOnlySignal,
+    firstProblemSignal,
+  });
+
+  plannerServiceDrilldownActiveForDebug = plannerDecision.serviceDrilldownActive;
+  plannerOutcomeAllowedForDebug = plannerDecision.outcomeAllowed;
+  plannerStepForDebug = plannerDecision.step;
+  plannerConfiguredFlowAllowedForDebug = plannerDecision.configuredFlowAllowed;
+  plannerConfiguredPromptAllowedForDebug = plannerDecision.configuredPromptAllowed;
+  plannerExactConfiguredOverrideAllowedForDebug = plannerDecision.exactConfiguredOverrideAllowed;
+  plannerContactCaptureAllowedForDebug = plannerDecision.contactCaptureAllowed;
+  plannerStructuredPrefillAllowedForDebug = plannerDecision.structuredPrefillAllowed;
+  outcomePromotionDebug("outcome promotion final decision", {
+    discoveryEngaged: projectedDiscoveryEngaged,
+    concreteFitDepth: projectedConcreteFitDepth,
+    urgencySignal: urgencyOrTimelineSignalNow,
+    problemSignal: userDescribesProblemStateNow,
+    preferenceSignal: preferenceSignalNow,
+    serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+    serviceDrilldownTurns: projectedServiceDrilldownTurns,
+    computedReadinessScore: outcomePromotionDecision.score,
+    promotionDecision: outcomePromotionDecision.ready,
+    plannerStep: plannerDecision.step,
+    reason: outcomePromotionDecision.reason,
+  });
+
+  plannerDebug("planner input snapshot", {
+    configuredQuestionsComplete,
+    mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+    configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+    configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+    exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+    serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+    outcomeAllowed: plannerDecision.outcomeAllowed,
+    contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+    structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+    finalReplySource: plannerDecision.finalReplySource,
+    plannerStep: plannerDecision.step,
+    reason: plannerDecision.reason,
+  });
+  plannerDebug("planner selected step", {
+    configuredQuestionsComplete,
+    mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+    configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+    configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+    exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+    serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+    outcomeAllowed: plannerDecision.outcomeAllowed,
+    contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+    structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+    finalReplySource: plannerDecision.finalReplySource,
+    plannerStep: plannerDecision.step,
+    reason: plannerDecision.reason,
+  });
+  const bridgeAllowed =
+    plannerDecision.step === "configured_flow" &&
+    plannerDecision.configuredFlowAllowed &&
+    plannerDecision.exactConfiguredOverrideAllowed &&
+    !plannerDecision.mustAnswerUserQuestionFirst &&
+    !plannerDecision.serviceDrilldownActive &&
+    !directAnswerFirstActive;
+
+  outcomeBridgeGuardDebug("outcome bridge guard decision", {
+    plannerStep: plannerDecision.step,
+    directAnswerFirstActive,
+    serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+    configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+    outcomeAllowed: plannerDecision.outcomeAllowed,
+    bridgeAllowed,
+    reason: bridgeAllowed ? "configured_transition_turn" : "bridge_disallowed_by_turn_policy",
+    finalReplySource: finalAssistantResponseSource,
+  });
+  if (!plannerDecision.structuredPrefillAllowed) {
+    plannerDebug("structuredPrefillAllowed false", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+  }
+
+  if (plannerDecision.step === "persist_contact_now") {
+    plannerDebug("persist_contact_now selected", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+  } else if (plannerDecision.step === "configured_flow" || plannerDecision.step === "contact_capture") {
+    plannerDebug(plannerDecision.step === "contact_capture" ? "contact_capture selected" : "configured_flow selected", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+  } else if (plannerDecision.mustAnswerUserQuestionFirst) {
+    plannerDebug("direct_answer_then_discovery selected", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    plannerDebug("outcome blocked because direct_answer_then_discovery", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+  }
+
+  if (plannerDecision.serviceDrilldownActive) {
+    plannerDebug("service_drilldown selected", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    plannerDebug("outcome blocked because service drilldown", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    plannerDebug("configured blocked because service drilldown", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    plannerDebug("configuredPromptAllowed false", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    plannerDebug("exactConfiguredOverrideAllowed false", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+  } else if (humanDiscoveryBridgeBlock) {
+    plannerDebug("outcome blocked because single pain signal", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: humanDiscoveryBridgeDecision.reason,
+    });
+  }
+
+  // EARLY LEAD CAPTURE PERSIST — never let model override this path.
+  if (plannerDecision.step === "persist_contact_now" && canPersistContactNow && contactToCapture) {
     if (contactToCapture) {
       chosenOrchestrationBranch = "terminal_lead_capture";
       chosenOrchestrationReason = "valid_contact_detected";
@@ -2542,72 +4110,99 @@ export async function POST(req: Request) {
       }),
     });
 
-    if (contactToCapture) {
-      leadPersistAttemptedThisTurn = true;
+    leadPersistAttemptedThisTurn = true;
+    outcomeDebug({
+      hypothesisId: "H_CONTACT_CAPTURE",
+      location: "app/api/chat/public/route.ts:before-persist",
+      message: "before persistChatLead",
+      data: debugLeadState({
+        branch: "before_persist_chat_lead",
+        contactKind: captureEmail ? "email" : capturePhone ? "phone" : "none",
+      }),
+    });
+    plannerDebug("before persistChatLead", {
+      configuredQuestionsComplete,
+      mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+      exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+      structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+      finalReplySource: plannerDecision.finalReplySource,
+      plannerStep: plannerDecision.step,
+      reason: plannerDecision.reason,
+    });
+    try {
+      const leadAnswersJson = buildLeadAnswersJsonForStorage({
+        activeQs: activeLeadQs,
+        answers: salesMemory.leadQuestionAnswers,
+      });
+
+      const leadResult = await persistChatLead({
+        conversationId: sessionId!,
+        chatbotId: widgetId!,
+        email: contactToCapture,
+        name: null,
+        note: capturePhone ? `📞 ${capturePhone}\n${lastUserText.slice(0, 1900)}` : lastUserText.slice(0, 2000),
+        ctaLabel: salesOutcomeConfig.callToActionLabel || null,
+        ctaUrl: salesOutcomeConfig.callToActionUrl || null,
+        ctaType: "lead",
+        salesOutcomeMode: salesOutcomeConfig.mode,
+        chatbotName: null,
+        leadAnswersJson,
+        leadMagnetSnapshot: salesOutcomeConfig.leadMagnet || null,
+      });
+
       outcomeDebug({
         hypothesisId: "H_CONTACT_CAPTURE",
-        location: "app/api/chat/public/route.ts:before-persist",
-        message: "before persistChatLead",
+        location: "app/api/chat/public/route.ts:after-persist",
+        message: "after persistChatLead",
         data: debugLeadState({
-          branch: "before_persist_chat_lead",
-          contactKind: captureEmail ? "email" : capturePhone ? "phone" : "none",
+          branch: "after_persist_chat_lead",
+          persistOk: Boolean(leadResult.ok),
+          persistDuplicate: leadResult.ok ? Boolean(leadResult.duplicate) : false,
+          deliveryStatus: leadResult.ok ? leadResult.delivery_status ?? null : null,
         }),
       });
-      try {
-        const leadAnswersJson = buildLeadAnswersJsonForStorage({
-          activeQs: activeLeadQs,
-          answers: salesMemory.leadQuestionAnswers,
-        });
+      plannerDebug("after persistChatLead", {
+        configuredQuestionsComplete,
+        mustAnswerUserQuestionFirst: plannerDecision.mustAnswerUserQuestionFirst,
+        configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+        configuredPromptAllowed: plannerDecision.configuredPromptAllowed,
+        exactConfiguredOverrideAllowed: plannerDecision.exactConfiguredOverrideAllowed,
+        serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+        outcomeAllowed: plannerDecision.outcomeAllowed,
+        contactCaptureAllowed: plannerDecision.contactCaptureAllowed,
+        structuredPrefillAllowed: plannerDecision.structuredPrefillAllowed,
+        finalReplySource: plannerDecision.finalReplySource,
+        plannerStep: plannerDecision.step,
+        reason: leadResult.ok ? "persist_ok" : "persist_non_ok",
+      });
 
-        const leadResult = await persistChatLead({
-          conversationId: sessionId!,
-          chatbotId: widgetId!,
-          email: contactToCapture,
-          name: null,
-          note: capturePhone ? `📞 ${capturePhone}\n${lastUserText.slice(0, 1900)}` : lastUserText.slice(0, 2000),
-          ctaLabel: salesOutcomeConfig.callToActionLabel || null,
+      if (leadResult.ok) {
+        const kbHint = extractKbDeliveryHint(context);
+        const nextStep = buildLeadCompletionReply({
+          replyLang,
+          leadFollowupMethod: salesOutcomeConfig.leadFollowupMethod,
+          leadFollowupCopy: salesOutcomeConfig.leadFollowupCopy,
+          kbGroundedNextStep: kbHint || null,
+          hasBookingCta:
+            salesOutcomeConfig.leadFollowupMethod === "booking_link" && Boolean(salesOutcomeConfig.callToActionUrl?.trim()),
           ctaUrl: salesOutcomeConfig.callToActionUrl || null,
-          ctaType: "lead",
-          salesOutcomeMode: salesOutcomeConfig.mode,
-          chatbotName: null,
-          leadAnswersJson,
-          leadMagnetSnapshot: salesOutcomeConfig.leadMagnet || null,
         });
 
-        outcomeDebug({
-          hypothesisId: "H_CONTACT_CAPTURE",
-          location: "app/api/chat/public/route.ts:after-persist",
-          message: "after persistChatLead",
-          data: debugLeadState({
-            branch: "after_persist_chat_lead",
-            persistOk: Boolean(leadResult.ok),
-            persistDuplicate: leadResult.ok ? Boolean(leadResult.duplicate) : false,
-            deliveryStatus: leadResult.ok ? leadResult.delivery_status ?? null : null,
-          }),
-        });
-
-        if (leadResult.ok) {
-          const kbHint = extractKbDeliveryHint(context);
-          const nextStep = buildLeadCompletionReply({
-            replyLang,
-            leadFollowupMethod: salesOutcomeConfig.leadFollowupMethod,
-            leadFollowupCopy: salesOutcomeConfig.leadFollowupCopy,
-            kbGroundedNextStep: kbHint || null,
-            hasBookingCta:
-              salesOutcomeConfig.leadFollowupMethod === "booking_link" && Boolean(salesOutcomeConfig.callToActionUrl?.trim()),
-            ctaUrl: salesOutcomeConfig.callToActionUrl || null,
-          });
-
-          salesMemory = mergeSalesMemory(salesMemory, {
-            leadCaptured: true,
-            leadCaptureEmail: captureEmail || capturePhone || contactToCapture,
-            requestedLeadType: salesOutcomeConfig.leadMagnet,
-            requestedOffer: salesOutcomeConfig.leadMagnet,
-            nextStepPromised: nextStep,
-            currentLeadQuestionId: undefined,
-            leadQuestionFlowCompleted: true,
-            awaitingLeadContactCapture: false,
-          }) as RouteSalesMemory;
+        salesMemory = mergeSalesMemory(salesMemory, {
+          leadCaptured: true,
+          leadCaptureEmail: captureEmail || capturePhone || contactToCapture,
+          requestedLeadType: salesOutcomeConfig.leadMagnet,
+          requestedOffer: salesOutcomeConfig.leadMagnet,
+          nextStepPromised: nextStep,
+          currentLeadQuestionId: undefined,
+          leadQuestionFlowCompleted: true,
+          awaitingLeadContactCapture: false,
+        }) as RouteSalesMemory;
 
           let finalReply = nextStep;
           if (leadResult.duplicate) {
@@ -2619,140 +4214,134 @@ export async function POST(req: Request) {
           } else {
             leadCapturedThisTurn = true;
           }
-          finalAssistantResponseSource = "terminal_lead_capture";
+          finalReply = sanitizeFinalAssistantReply(finalReply);
+          finalAssistantResponseSource = "terminal_lead_reply";
 
-          await db.insert(messagesTable).values({
-            conversation_id: sessionId!,
-            role: "assistant",
-            content: finalReply,
-          });
+        await db.insert(messagesTable).values({
+          conversation_id: sessionId!,
+          role: "assistant",
+          content: finalReply,
+        });
 
-          try {
-            await updateConversationSalesMemory({ conversationId: sessionId!, memory: salesMemory });
-          } catch (error) {
-            console.error("Sales memory update (post-persist) failed:", error);
-          }
-
-          if (activeOrganizationId && usagePlan) {
-            try {
-              await incrementOrganizationMessageUsage({
-                organizationId: activeOrganizationId,
-                userCount: 1,
-                assistantCount: 1,
-              });
-            } catch (error) {
-              console.error("Failed to increment organization usage:", error);
-            }
-          }
-
-          let cta: ChatResponse["cta"] | undefined;
-          if (
-            outcomeContext.mode === "lead" &&
-            outcomeContext.leadFollowupMethod === "booking_link" &&
-            outcomeContext.callToActionUrl
-          ) {
-            cta = {
-              type: "booking",
-              label: outcomeContext.callToActionLabel || "Varaa aika",
-              url: outcomeContext.callToActionUrl,
-              variant: "primary",
-            };
-          }
-
-          if (cta && activeOrganizationId) {
-            try {
-              await insertCtaEvent({
-                organizationId: activeOrganizationId,
-                chatbotId: widgetId!,
-                conversationId: sessionId!,
-                ctaType: cta.type,
-                ctaVariant: cta.variant,
-                ctaLabel: cta.label,
-                ctaUrl: cta.url,
-                sourceMode: outcomeContext.mode,
-                eventType: "shown",
-              });
-            } catch {
-              // keep resilient
-            }
-          }
-
-          const payload: ChatResponse = {
-            response: finalReply,
-            conversation_id: sessionId!,
-            chatbot_id: widgetId!,
-            ...(leadCapturedThisTurn || leadDuplicateThisTurn ? { lead_saved: true } : {}),
-            ...(leadDuplicateThisTurn ? { lead_duplicate: true } : {}),
-            ...(leadCapturedThisTurn || leadDuplicateThisTurn
-              ? {
-                  lead_status_line: leadDuplicateThisTurn ? leadDuplicateStatusLine(replyLang) : leadSavedStatusLine(replyLang),
-                  reply_lang: replyLang,
-                }
-              : {}),
-            ...(cta ? { cta } : {}),
-            ...(isDev
-              ? {
-                  cta_debug: {
-                    mode: outcomeContext.mode,
-                    enabled: salesOutcomeConfig.enabled,
-                    turnIntent,
-                    ctaCreated: Boolean(cta),
-                    ctaUrl: cta?.url ?? null,
-                  },
-                }
-              : {}),
-          };
-
-          outcomeDebug({
-            hypothesisId: "H_CONTACT_CAPTURE",
-            location: "app/api/chat/public/route.ts:post-persist-return",
-            message: "final terminal reply selected",
-            data: debugLeadState({
-              branch: "terminal_post_persist_response",
-              leadSaved: leadCapturedThisTurn || leadDuplicateThisTurn,
-              replyPreview: redactDebugText(finalReply),
-            }),
-          });
-
-          return NextResponse.json(payload);
+        try {
+          await updateConversationSalesMemory({ conversationId: sessionId!, memory: salesMemory });
+        } catch (error) {
+          console.error("Sales memory update (post-persist) failed:", error);
         }
 
-        leadPersistFailedThisTurn = true;
-        salesMemory = mergeSalesMemory(salesMemory, { awaitingLeadContactCapture: false }) as RouteSalesMemory;
-        presetAssistantReply = leadPersistFailedAssistantReply(replyLang);
-        finalAssistantResponseSource = "lead_persist_failed";
+        if (activeOrganizationId && usagePlan) {
+          try {
+            await incrementOrganizationMessageUsage({
+              organizationId: activeOrganizationId,
+              userCount: 1,
+              assistantCount: 1,
+            });
+          } catch (error) {
+            console.error("Failed to increment organization usage:", error);
+          }
+        }
+
+        let cta: ChatResponse["cta"] | undefined;
+        if (
+          outcomeContext.mode === "lead" &&
+          outcomeContext.leadFollowupMethod === "booking_link" &&
+          outcomeContext.callToActionUrl
+        ) {
+          cta = {
+            type: "booking",
+            label: outcomeContext.callToActionLabel || "Varaa aika",
+            url: outcomeContext.callToActionUrl,
+            variant: "primary",
+          };
+        }
+
+        if (cta && activeOrganizationId) {
+          try {
+            await insertCtaEvent({
+              organizationId: activeOrganizationId,
+              chatbotId: widgetId!,
+              conversationId: sessionId!,
+              ctaType: cta.type,
+              ctaVariant: cta.variant,
+              ctaLabel: cta.label,
+              ctaUrl: cta.url,
+              sourceMode: outcomeContext.mode,
+              eventType: "shown",
+            });
+          } catch {
+            // keep resilient
+          }
+        }
+
+        const payload: ChatResponse = {
+          response: finalReply,
+          conversation_id: sessionId!,
+          chatbot_id: widgetId!,
+          ...(leadCapturedThisTurn || leadDuplicateThisTurn ? { lead_saved: true } : {}),
+          ...(leadDuplicateThisTurn ? { lead_duplicate: true } : {}),
+          ...(leadCapturedThisTurn || leadDuplicateThisTurn
+            ? {
+                lead_status_line: leadDuplicateThisTurn ? leadDuplicateStatusLine(replyLang) : leadSavedStatusLine(replyLang),
+                reply_lang: replyLang,
+              }
+            : {}),
+          ...(cta ? { cta } : {}),
+          ...(isDev
+            ? {
+                cta_debug: {
+                  mode: outcomeContext.mode,
+                  enabled: salesOutcomeConfig.enabled,
+                  turnIntent,
+                  ctaCreated: Boolean(cta),
+                  ctaUrl: cta?.url ?? null,
+                },
+              }
+            : {}),
+        };
+
         outcomeDebug({
           hypothesisId: "H_CONTACT_CAPTURE",
-          location: "app/api/chat/public/route.ts:persist-non-ok",
-          message: "[OUTCOME_TIMING_DEBUG] persistChatLead returned non-ok",
-          data: debugLeadState({ branch: "persist_non_ok" }),
+          location: "app/api/chat/public/route.ts:post-persist-return",
+          message: "final terminal reply selected",
+          data: debugLeadState({
+            branch: "terminal_post_persist_response",
+            leadSaved: leadCapturedThisTurn || leadDuplicateThisTurn,
+            replyPreview: redactDebugText(finalReply),
+          }),
         });
-      } catch (error) {
-        console.error("Lead persist flow failed:", error);
-        leadPersistFailedThisTurn = true;
-        salesMemory = mergeSalesMemory(salesMemory, { awaitingLeadContactCapture: false }) as RouteSalesMemory;
-        presetAssistantReply = leadPersistFailedAssistantReply(replyLang);
-        finalAssistantResponseSource = "lead_persist_failed";
-        outcomeDebug({
-          hypothesisId: "H_CONTACT_CAPTURE",
-          location: "app/api/chat/public/route.ts:persist-error",
-          message: "[OUTCOME_TIMING_DEBUG] persistChatLead threw",
-          data: debugLeadState({ branch: "persist_exception" }),
-        });
+
+        return NextResponse.json(payload);
       }
+
+      leadPersistFailedThisTurn = true;
+      salesMemory = mergeSalesMemory(salesMemory, { awaitingLeadContactCapture: false }) as RouteSalesMemory;
+      presetAssistantReply = leadPersistFailedAssistantReply(replyLang);
+      finalAssistantResponseSource = "lead_persist_failed";
+      outcomeDebug({
+        hypothesisId: "H_CONTACT_CAPTURE",
+        location: "app/api/chat/public/route.ts:persist-non-ok",
+        message: "[OUTCOME_TIMING_DEBUG] persistChatLead returned non-ok",
+        data: debugLeadState({ branch: "persist_non_ok" }),
+      });
+    } catch (error) {
+      console.error("Lead persist flow failed:", error);
+      leadPersistFailedThisTurn = true;
+      salesMemory = mergeSalesMemory(salesMemory, { awaitingLeadContactCapture: false }) as RouteSalesMemory;
+      presetAssistantReply = leadPersistFailedAssistantReply(replyLang);
+      finalAssistantResponseSource = "lead_persist_failed";
+      outcomeDebug({
+        hypothesisId: "H_CONTACT_CAPTURE",
+        location: "app/api/chat/public/route.ts:persist-error",
+        message: "[OUTCOME_TIMING_DEBUG] persistChatLead threw",
+        data: debugLeadState({ branch: "persist_exception" }),
+      });
     }
   }
 
   if (
-    lastMessage?.role === "user" &&
-    salesOutcomeConfig.mode === "lead" &&
-    gateActive &&
-    !salesMemory.leadCaptured &&
-    configuredQuestionsComplete &&
-    !hasContactInfoInCurrentUserMessage &&
-    !userCorrectionActive &&
-    !confusionRecoveryActive &&
-    !presetAssistantReply &&
+    plannerDecision.step === "contact_capture" &&
+    plannerDecision.contactCaptureAllowed &&
+    contactCaptureAllowedByChain &&
     !leadPersistAttemptedThisTurn
   ) {
     mustAskContactCaptureNow = true;
@@ -2763,45 +4352,61 @@ export async function POST(req: Request) {
       message: "contact capture requested",
       data: debugLeadState({ branch: "must_ask_contact_capture_now" }),
     });
+    configuredChainDebug("contact capture allowed after configured chain completion", {
+      enabledConfiguredQuestionsCount,
+      nextConfiguredQuestionId: null,
+      nextConfiguredQuestionLabel: null,
+      configuredQuestionsComplete,
+      contactCaptureAllowed: contactCaptureAllowedByChain,
+      branchSelected: "contact_capture",
+      finalReplySource: finalAssistantResponseSource,
+    });
+  } else if (plannerDecision.step === "contact_capture" && plannerDecision.contactCaptureAllowed && !contactCaptureAllowedByChain) {
+    configuredChainDebug("contact capture blocked because configured chain still has next question", {
+      enabledConfiguredQuestionsCount,
+      nextConfiguredQuestionId: nextConfiguredQuestionForChain?.id ?? null,
+      nextConfiguredQuestionLabel: nextConfiguredQuestionForChain?.label ?? null,
+      configuredQuestionsComplete,
+      contactCaptureAllowed: contactCaptureAllowedByChain,
+      branchSelected: "configured_flow",
+      finalReplySource: finalAssistantResponseSource,
+    });
   }
 
-  const hasPriorAssistantReply = Array.isArray(messages)
-    ? messages.some((m, i) => i < messages.length - 1 && m.role === "assistant")
-    : false;
-  const configuredFlowInProgress =
-    salesOutcomeConfig.mode === "lead" &&
-    gateActive &&
-    !salesMemory.leadCaptured &&
-    !Boolean(salesMemory.leadQuestionFlowPaused) &&
-    (mustAskContactCaptureNow ||
-      Boolean(salesMemory.currentLeadQuestionId) ||
-      Boolean(salesMemory.leadQuestionFlowUnlocked) ||
-      Boolean(salesMemory.awaitingLeadContactCapture) ||
-      acceptedPreviousOutcomeOffer ||
-      storedValidConfiguredAnswerThisTurn ||
-      (Array.isArray(salesMemory.leadQuestionsAsked) && salesMemory.leadQuestionsAsked.length > 0) ||
-      Object.keys(salesMemory.leadQuestionAnswers || {}).length > 0);
-  const turnOrchestrationBranch = chooseTurnOrchestrationBranch({
-    terminalLeadCaptureEligible: false,
-    directAnswerFirstActive,
-    configuredFlowActive: configuredFlowInProgress,
-    smartOutcomeAllowed: shouldOfferOutcomeNow,
-  });
-  chosenOrchestrationBranch = turnOrchestrationBranch;
-  chosenOrchestrationReason =
-    turnOrchestrationBranch === "direct_answer_first"
+  const configuredFlowInProgress = plannerDecision.configuredFlowAllowed;
+  const turnOrchestrationBranch: TurnOrchestrationBranch =
+    plannerDecision.step === "persist_contact_now"
+      ? "terminal_lead_capture"
+      : plannerDecision.step === "configured_flow" || plannerDecision.step === "contact_capture"
+      ? "configured_flow"
+      : plannerDecision.step === "outcome"
+      ? "smart_outcome"
+      : plannerDecision.step === "service_drilldown"
+      ? "service_drilldown"
+      : plannerDecision.mustAnswerUserQuestionFirst
       ? "direct_answer_first"
-      : turnOrchestrationBranch === "configured_flow"
-      ? "configured_flow_active"
-      : turnOrchestrationBranch === "smart_outcome"
-      ? smartOutcomeDecision.reason
-      : "discovery_fallback";
+      : "discovery";
+  chosenOrchestrationBranch = turnOrchestrationBranch;
+  chosenOrchestrationReason = plannerDecision.reason;
+  outcomeDebug({
+    hypothesisId: "H_BRANCH",
+    location: "app/api/chat/public/route.ts:turn-branch-chosen",
+    message: "final branch chosen",
+    data: debugLeadState({
+      branch: turnOrchestrationBranch,
+      reason: chosenOrchestrationReason,
+    }),
+  });
   if (configuredFlowInProgress) {
     outcomeDebug({
       hypothesisId: "H_CONFIGURED_FLOW",
       location: "app/api/chat/public/route.ts:configured-flow-active",
       message: "configured flow active",
       data: debugLeadState({ branch: "configured_flow_active" }),
+    });
+    humanDebug("configured flow active so human bridge skipped", {
+      branch: "configured_flow_active",
+      reason: "configured_flow_active",
     });
   }
   const forceBusinessNarrowingAfterSocial = socialWellbeingTurn && !hasContactInfoInCurrentUserMessage && !explicitContactOrDemoRequest(lastUserText);
@@ -2841,6 +4446,21 @@ export async function POST(req: Request) {
   if (!presetAssistantReply && deterministicNeedAfterLocation && turnOrchestrationBranch === "discovery") {
     presetAssistantReply = buildDeterministicNeedAfterLocationReply(replyLang);
     finalAssistantResponseSource = "need_after_location";
+  }
+
+  if (!presetAssistantReply && humanDiscoveryBridgeBlock && turnOrchestrationBranch === "discovery") {
+    presetAssistantReply = buildDeterministicBusinessNarrowingReply({
+      replyLang,
+      turnIntent,
+      context,
+      lastUserText,
+      previousAssistantText,
+    });
+    finalAssistantResponseSource = "human_bridge_seed";
+    humanDebug("human discovery bridge selected", {
+      branch: "discovery",
+      reason: humanDiscoveryBridgeDecision.reason,
+    });
   }
 
   if (!presetAssistantReply && forceBusinessNarrowingAfterSocial && turnOrchestrationBranch === "discovery") {
@@ -2889,6 +4509,7 @@ export async function POST(req: Request) {
   ) {
     const nextConfiguredState = getNextConfiguredLeadQuestionState(activeLeadQs, salesMemory);
     const nextConfiguredQuestion = nextConfiguredState.nextQuestion;
+    const contactCaptureAllowedForSelection = mustAskContactCaptureNow && !nextConfiguredQuestion;
     for (const skippedQuestion of nextConfiguredState.skippedAnswered) {
       outcomeDebug({
         hypothesisId: "H_NEXT_CONFIGURED",
@@ -2904,34 +4525,20 @@ export async function POST(req: Request) {
     }
     const noConfiguredAnswersYet = Object.keys(salesMemory.leadQuestionAnswers || {}).length === 0;
     const shouldStartConfiguredFlowNow =
+      plannerDecision.step === "configured_flow" &&
       noConfiguredAnswersYet &&
       !Boolean(salesMemory.currentLeadQuestionId) &&
+      !Boolean(salesMemory.leadQuestionFlowPaused);
+    const deterministicQuestionAllowed =
+      plannerDecision.configuredFlowAllowed &&
+      plannerDecision.shouldUseConfiguredQuestion &&
       !Boolean(salesMemory.leadQuestionFlowPaused) &&
-      !mustAskContactCaptureNow &&
-      !greetingModeActive &&
-      !noiseUserMessage &&
+      !contactCaptureAllowedForSelection &&
       !userCorrectionActive &&
       !confusionRecoveryActive &&
       !hasContactInfoInCurrentUserMessage &&
       !directAnswerFirstActive &&
-      (acceptedPreviousOutcomeOffer ||
-        explicitLeadInterest ||
-        meaningfulLeadInterest ||
-        explicitContactOrDemo ||
-        Boolean(salesMemory.leadQuestionFlowUnlocked) ||
-        shouldOfferOutcomeNow);
-    const deterministicQuestionAllowed =
-      (shouldStartConfiguredFlowNow ||
-        Boolean(salesMemory.currentLeadQuestionId) ||
-        Boolean(salesMemory.leadQuestionFlowUnlocked) ||
-        acceptedPreviousOutcomeOffer ||
-        storedValidConfiguredAnswerThisTurn) &&
-      !Boolean(salesMemory.leadQuestionFlowPaused) &&
-      !mustAskContactCaptureNow &&
-      !userCorrectionActive &&
-      !confusionRecoveryActive &&
-      !hasContactInfoInCurrentUserMessage &&
-      !directAnswerFirstActive;
+      !pendingDiscoveryFollowUpBlocksOutcome;
 
     outcomeDebug({
       hypothesisId: "H_NEXT_CONFIGURED",
@@ -2945,11 +4552,43 @@ export async function POST(req: Request) {
         deterministicQuestionAllowed,
       }),
     });
+    configuredChainDebug("configured chain branch evaluation", {
+      enabledConfiguredQuestionsCount,
+      nextConfiguredQuestionId: nextConfiguredQuestion?.id ?? null,
+      nextConfiguredQuestionLabel: nextConfiguredQuestion?.label ?? null,
+      configuredQuestionsComplete: !nextConfiguredQuestion,
+      contactCaptureAllowed: contactCaptureAllowedForSelection,
+      branchSelected: turnOrchestrationBranch,
+      finalReplySource: finalAssistantResponseSource,
+    });
 
-    if (deterministicQuestionAllowed && nextConfiguredQuestion) {
-      presetAssistantReply = buildDeterministicConfiguredLeadQuestionReply(replyLang, nextConfiguredQuestion.label);
+    if (deterministicQuestionAllowed && nextConfiguredQuestion && bridgeAllowed) {
+      const outcomeBridgeReply = buildConfiguredQuestionChainReply({
+        replyLang,
+        questionLabel: nextConfiguredQuestion.label,
+        lastUserText,
+        previousAssistantText,
+      });
+      presetAssistantReply = outcomeBridgeReply.reply;
       askedConfiguredQuestionIdThisTurn = nextConfiguredQuestion.id;
-      finalAssistantResponseSource = "configured_question";
+      finalAssistantResponseSource = "exact_configured_question";
+      configuredBridgeDebug("configured bridge selected", {
+        inferredIntent: outcomeBridgeReply.intent,
+        inferredReason: outcomeBridgeReply.reason,
+        genericRejected: outcomeBridgeReply.genericRejected,
+        chosenBridgeSentence: outcomeBridgeReply.bridgeSentence,
+        exactConfiguredLabel: nextConfiguredQuestion.label,
+        finalReply: String(outcomeBridgeReply.reply || "").slice(0, 260),
+        fallbackUsed: outcomeBridgeReply.fallbackUsed,
+      });
+      outcomeBridgeDebug("configured question bridge selected", {
+        plannerStep: plannerDecision.step,
+        exactConfiguredQuestionLabel: nextConfiguredQuestion.label,
+        bridgeMode: outcomeBridgeReply.intent,
+        bridgeReason: outcomeBridgeReply.reason,
+        fallbackUsed: outcomeBridgeReply.fallbackUsed,
+        finalReplySource: finalAssistantResponseSource,
+      });
       outcomeDebug({
         hypothesisId: "H_NEXT_CONFIGURED",
         location: "app/api/chat/public/route.ts:next-configured-selected",
@@ -2960,10 +4599,29 @@ export async function POST(req: Request) {
           nextConfiguredQuestionLabel: nextConfiguredQuestion.label,
         }),
       });
-    } else if (mustAskContactCaptureNow) {
+      outcomeBridgeGuardDebug("bridge allowed for deterministic configured selection", {
+        plannerStep: plannerDecision.step,
+        directAnswerFirstActive,
+        serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+        configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+        outcomeAllowed: plannerDecision.outcomeAllowed,
+        bridgeAllowed,
+        reason: "deterministic_configured_selected",
+        finalReplySource: finalAssistantResponseSource,
+      });
+      configuredChainDebug("configured question selected before contact capture", {
+        enabledConfiguredQuestionsCount,
+        nextConfiguredQuestionId: nextConfiguredQuestion.id,
+        nextConfiguredQuestionLabel: nextConfiguredQuestion.label,
+        configuredQuestionsComplete: false,
+        contactCaptureAllowed: false,
+        branchSelected: "configured_flow",
+        finalReplySource: finalAssistantResponseSource,
+      });
+    } else if (contactCaptureAllowedForSelection) {
       presetAssistantReply = buildDeterministicLeadContactCaptureReply(replyLang);
       deterministicContactCaptureChosen = true;
-      finalAssistantResponseSource = "contact_capture_prompt";
+      finalAssistantResponseSource = "exact_contact_capture";
       salesMemory = mergeSalesMemory(salesMemory, {
         awaitingLeadContactCapture: true,
         currentLeadQuestionId: undefined,
@@ -2974,7 +4632,39 @@ export async function POST(req: Request) {
         message: "[OUTCOME_TIMING_DEBUG] deterministic contact capture reply chosen",
         data: debugLeadState({ branch: "deterministic_contact_capture" }),
       });
+      configuredChainDebug("contact capture selected after last configured question", {
+        enabledConfiguredQuestionsCount,
+        nextConfiguredQuestionId: null,
+        nextConfiguredQuestionLabel: null,
+        configuredQuestionsComplete: true,
+        contactCaptureAllowed: true,
+        branchSelected: "contact_capture",
+        finalReplySource: finalAssistantResponseSource,
+      });
     } else {
+      if (deterministicQuestionAllowed && nextConfiguredQuestion && !bridgeAllowed) {
+        outcomeBridgeGuardDebug("bridge blocked for deterministic configured selection", {
+          plannerStep: plannerDecision.step,
+          directAnswerFirstActive,
+          serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+          configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+          outcomeAllowed: plannerDecision.outcomeAllowed,
+          bridgeAllowed,
+          reason: "bridge_disallowed_even_when_configured_candidate_exists",
+          finalReplySource: finalAssistantResponseSource,
+        });
+      }
+      if (mustAskContactCaptureNow && nextConfiguredQuestion) {
+        configuredChainDebug("contact capture blocked because next configured question still exists", {
+          enabledConfiguredQuestionsCount,
+          nextConfiguredQuestionId: nextConfiguredQuestion.id,
+          nextConfiguredQuestionLabel: nextConfiguredQuestion.label,
+        configuredQuestionsComplete: false,
+        contactCaptureAllowed: false,
+        branchSelected: "configured_flow",
+        finalReplySource: finalAssistantResponseSource,
+      });
+      }
       outcomeDebug({
         hypothesisId: "H_NEXT_CONFIGURED",
         location: "app/api/chat/public/route.ts:next-configured-blocked",
@@ -3000,9 +4690,9 @@ export async function POST(req: Request) {
     const mustAskFollowUp =
       !salesMemory.leadCaptured &&
       !leadPersistAttemptedThisTurn &&
-      turnOrchestrationBranch !== "direct_answer_first";
+      plannerDecision.mustAskFollowUp;
     const configuredLeadQuestionGuard =
-      turnOrchestrationBranch !== "direct_answer_first" &&
+      plannerDecision.configuredPromptAllowed &&
       gateActive &&
       !salesMemory.leadCaptured &&
       (
@@ -3029,10 +4719,9 @@ export async function POST(req: Request) {
       salesOutcomeMode: salesOutcomeConfig.mode,
       socialWellbeingTurn,
       forbidOutcome:
-        turnOrchestrationBranch !== "smart_outcome" ||
+        !plannerDecision.outcomeAllowed ||
         socialWellbeingTurn ||
-        mustAskContactCaptureNow ||
-        directAnswerFirstActive,
+        mustAskContactCaptureNow,
       forbidBookingLanguage: salesOutcomeConfig.mode === "lead" && !salesMemory.leadCaptured,
       mustAskFollowUp,
       configuredLeadQuestionGuard,
@@ -3051,7 +4740,7 @@ export async function POST(req: Request) {
     const needsQuestion =
       !salesMemory.leadCaptured &&
       !leadPersistAttemptedThisTurn &&
-      turnOrchestrationBranch !== "direct_answer_first";
+      plannerDecision.mustAskFollowUp;
     const needsRewrite =
       risk.blocked ||
       num.blocked ||
@@ -3078,6 +4767,7 @@ export async function POST(req: Request) {
   if (
     !askedConfiguredQuestionIdThisTurn &&
     turnOrchestrationBranch === "configured_flow" &&
+    plannerDecision.configuredFlowAllowed &&
     salesOutcomeConfig.mode === "lead" &&
     gateActive &&
     !salesMemory.leadCaptured
@@ -3117,6 +4807,7 @@ export async function POST(req: Request) {
   const nextConfiguredQuestionAfterReply = getNextConfiguredLeadQuestionState(activeLeadQs, salesMemory).nextQuestion;
   const shouldOverrideWithExactConfiguredQuestion =
     turnOrchestrationBranch === "configured_flow" &&
+    plannerDecision.exactConfiguredOverrideAllowed &&
     salesOutcomeConfig.mode === "lead" &&
     gateActive &&
     !salesMemory.leadCaptured &&
@@ -3135,11 +4826,44 @@ export async function POST(req: Request) {
       acceptedPreviousOutcomeOffer ||
       storedValidConfiguredAnswerThisTurn);
 
-  if (shouldOverrideWithExactConfiguredQuestion && nextConfiguredQuestionAfterReply) {
-    reply = buildDeterministicConfiguredLeadQuestionReply(replyLang, nextConfiguredQuestionAfterReply.label);
+  if (shouldOverrideWithExactConfiguredQuestion && nextConfiguredQuestionAfterReply && bridgeAllowed) {
+    const outcomeBridgeReply = buildConfiguredQuestionChainReply({
+      replyLang,
+      questionLabel: nextConfiguredQuestionAfterReply.label,
+      lastUserText,
+      previousAssistantText,
+    });
+    reply = outcomeBridgeReply.reply;
     askedConfiguredQuestionIdThisTurn = nextConfiguredQuestionAfterReply.id;
     rewriteUsedForTurn = false;
-    finalAssistantResponseSource = "configured_override";
+    finalAssistantResponseSource = "exact_configured_question";
+    configuredBridgeDebug("configured bridge override selected", {
+      inferredIntent: outcomeBridgeReply.intent,
+      inferredReason: outcomeBridgeReply.reason,
+      genericRejected: outcomeBridgeReply.genericRejected,
+      chosenBridgeSentence: outcomeBridgeReply.bridgeSentence,
+      exactConfiguredLabel: nextConfiguredQuestionAfterReply.label,
+      finalReply: String(outcomeBridgeReply.reply || "").slice(0, 260),
+      fallbackUsed: outcomeBridgeReply.fallbackUsed,
+    });
+    outcomeBridgeDebug("configured question bridge override", {
+      plannerStep: plannerDecision.step,
+      exactConfiguredQuestionLabel: nextConfiguredQuestionAfterReply.label,
+      bridgeMode: outcomeBridgeReply.intent,
+      bridgeReason: outcomeBridgeReply.reason,
+      fallbackUsed: outcomeBridgeReply.fallbackUsed,
+      finalReplySource: finalAssistantResponseSource,
+    });
+    outcomeBridgeGuardDebug("bridge allowed for configured override", {
+      plannerStep: plannerDecision.step,
+      directAnswerFirstActive,
+      serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+      configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+      outcomeAllowed: plannerDecision.outcomeAllowed,
+      bridgeAllowed,
+      reason: "configured_override_after_reply",
+      finalReplySource: finalAssistantResponseSource,
+    });
     outcomeDebug({
       hypothesisId: "H_ASKED_TRACKING",
       location: "app/api/chat/public/route.ts:configured-override-after-reply",
@@ -3169,12 +4893,57 @@ export async function POST(req: Request) {
 
   if (mustBlockSyntheticLeadCompletion && isSyntheticLeadCompletionLikeReply(reply)) {
     const nextConfiguredQuestionForGuard = getNextConfiguredLeadQuestionState(activeLeadQs, salesMemory).nextQuestion;
-    if (turnOrchestrationBranch === "configured_flow" && nextConfiguredQuestionForGuard) {
-      reply = buildDeterministicConfiguredLeadQuestionReply(replyLang, nextConfiguredQuestionForGuard.label);
+    if (turnOrchestrationBranch === "configured_flow" && nextConfiguredQuestionForGuard && bridgeAllowed) {
+      const outcomeBridgeReply = buildConfiguredQuestionChainReply({
+        replyLang,
+        questionLabel: nextConfiguredQuestionForGuard.label,
+        lastUserText,
+        previousAssistantText,
+      });
+      reply = outcomeBridgeReply.reply;
       askedConfiguredQuestionIdThisTurn = nextConfiguredQuestionForGuard.id;
-      finalAssistantResponseSource = "synthetic_completion_blocked_to_configured";
+      finalAssistantResponseSource = "exact_configured_question";
+      configuredBridgeDebug("configured bridge selected from completion guard", {
+        inferredIntent: outcomeBridgeReply.intent,
+        inferredReason: outcomeBridgeReply.reason,
+        genericRejected: outcomeBridgeReply.genericRejected,
+        chosenBridgeSentence: outcomeBridgeReply.bridgeSentence,
+        exactConfiguredLabel: nextConfiguredQuestionForGuard.label,
+        finalReply: String(outcomeBridgeReply.reply || "").slice(0, 260),
+        fallbackUsed: outcomeBridgeReply.fallbackUsed,
+      });
+      outcomeBridgeDebug("configured question bridge selected from completion guard", {
+        plannerStep: plannerDecision.step,
+        exactConfiguredQuestionLabel: nextConfiguredQuestionForGuard.label,
+        bridgeMode: outcomeBridgeReply.intent,
+        bridgeReason: outcomeBridgeReply.reason,
+        fallbackUsed: outcomeBridgeReply.fallbackUsed,
+        finalReplySource: finalAssistantResponseSource,
+      });
+      outcomeBridgeGuardDebug("bridge allowed from completion guard", {
+        plannerStep: plannerDecision.step,
+        directAnswerFirstActive,
+        serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+        configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+        outcomeAllowed: plannerDecision.outcomeAllowed,
+        bridgeAllowed,
+        reason: "completion_guard_configured_bridge",
+        finalReplySource: finalAssistantResponseSource,
+      });
     } else {
-      reply = mustAskContactCaptureNow
+      if (turnOrchestrationBranch === "configured_flow" && nextConfiguredQuestionForGuard && !bridgeAllowed) {
+        outcomeBridgeGuardDebug("bridge blocked from completion guard", {
+          plannerStep: plannerDecision.step,
+          directAnswerFirstActive,
+          serviceDrilldownActive: plannerDecision.serviceDrilldownActive,
+          configuredFlowAllowed: plannerDecision.configuredFlowAllowed,
+          outcomeAllowed: plannerDecision.outcomeAllowed,
+          bridgeAllowed,
+          reason: "completion_guard_bridge_blocked",
+          finalReplySource: finalAssistantResponseSource,
+        });
+      }
+      reply = mustAskContactCaptureNow && !nextConfiguredQuestionForGuard
         ? buildDeterministicLeadContactCaptureReply(replyLang)
         : buildDeterministicBusinessNarrowingReply({
             replyLang,
@@ -3184,15 +4953,16 @@ export async function POST(req: Request) {
             lastUserText,
             previousAssistantText,
           });
-      finalAssistantResponseSource = mustAskContactCaptureNow ? "contact_capture_prompt" : "synthetic_completion_blocked";
+      finalAssistantResponseSource = mustAskContactCaptureNow && !nextConfiguredQuestionForGuard ? "exact_contact_capture" : "synthetic_completion_blocked";
     }
   }
 
   const preOutcomeFollowUpModes = new Set(["greeting", "pure_info", "discovery", "certainty_build", "objection_handling", "pain_clarification"]);
   const shouldEnforcePreOutcomeFollowUp =
-    turnOrchestrationBranch === "discovery" &&
+    (turnOrchestrationBranch === "discovery" || turnOrchestrationBranch === "service_drilldown") &&
     !salesMemory.leadCaptured &&
     !leadPersistAttemptedThisTurn &&
+    !plannerDecision.mustAnswerUserQuestionFirst &&
     !configuredFlowInProgress &&
     !deterministicContactCaptureChosen &&
     !askedConfiguredQuestionIdThisTurn &&
@@ -3215,6 +4985,66 @@ export async function POST(req: Request) {
       ? `Ymmärrän. ${buildDeterministicBusinessNarrowingQuestion({ replyLang, turnIntent, context, lastUserText, previousAssistantText })}`
       : `I get it. ${buildDeterministicBusinessNarrowingQuestion({ replyLang, turnIntent, context, lastUserText, previousAssistantText })}`;
     finalAssistantResponseSource = "pain_ack_guard";
+  }
+
+  let preferenceDebugMeta:
+    | {
+        detectedPreferenceSignal: boolean;
+        chosenReplyMode: string;
+      }
+    | undefined;
+  const humanizedReply =
+    turnOrchestrationBranch === "service_drilldown"
+      ? (() => {
+          const result = humanizeServiceDrilldownReply({
+            replyLang,
+            reply,
+            lastUserText,
+            previousAssistantText,
+            turnIntent,
+            responseSource: finalAssistantResponseSource,
+          });
+          preferenceDebugMeta = {
+            detectedPreferenceSignal: Boolean(result.preferenceSignalDetected),
+            chosenReplyMode: String(result.chosenReplyMode || "generic_service_drilldown"),
+          };
+          return result;
+        })()
+      : humanizePreOutcomeReply({
+          replyLang,
+          reply,
+          lastUserText,
+          previousAssistantText,
+          turnIntent,
+          branch: turnOrchestrationBranch,
+          responseSource: finalAssistantResponseSource,
+        });
+
+  if (humanizedReply.changed) {
+    reply = humanizedReply.reply;
+    finalAssistantResponseSource = humanizedReply.source;
+    humanDebug("generic deterministic narrowing replaced by humanized discovery reply", {
+      branch: turnOrchestrationBranch,
+      reason: humanizedReply.reason,
+    });
+  } else if (
+    (turnOrchestrationBranch === "discovery" ||
+      turnOrchestrationBranch === "direct_answer_first" ||
+      turnOrchestrationBranch === "service_drilldown") &&
+    !new Set(["exact_configured_question", "exact_contact_capture", "terminal_lead_reply", "post_lead", "correction"]).has(
+      finalAssistantResponseSource
+    )
+  ) {
+    finalAssistantResponseSource =
+      turnOrchestrationBranch === "direct_answer_first" ? "direct_answer_humanized" : "humanized_discovery";
+  }
+
+  if (turnOrchestrationBranch === "service_drilldown" && preferenceDebugMeta) {
+    preferenceDebug("service drilldown preference decision", {
+      detectedPreferenceSignal: preferenceDebugMeta.detectedPreferenceSignal,
+      chosenReplyMode: preferenceDebugMeta.chosenReplyMode,
+      finalReplySource: finalAssistantResponseSource,
+    });
   }
 
   let cta: ChatResponse["cta"] | undefined;
@@ -3256,6 +5086,104 @@ export async function POST(req: Request) {
 
   if (cta && (cta.type === "booking" || cta.type === "product")) {
     reply = sanitizeAssistantReplyForCta({ reply, ctaType: cta.type, replyLang });
+  }
+
+  reply = sanitizeFinalAssistantReply(reply);
+  if (!reply) {
+    reply = hardcodedFallback(replyLang, "no_reply");
+    finalAssistantResponseSource = "hardcoded_fallback";
+  }
+
+  const detectedDiscoveryFollowUpKind =
+    turnOrchestrationBranch === "direct_answer_first" ? detectDiscoveryFollowUpKind(reply) : null;
+
+  if (detectedDiscoveryFollowUpKind) {
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:discovery-follow-up-detected",
+      message: "discovery follow-up detected",
+      data: debugLeadState({
+        branch: "direct_answer_first",
+        reason: detectedDiscoveryFollowUpKind,
+      }),
+    });
+
+    salesMemory = {
+      ...salesMemory,
+      pendingDiscoveryFollowUpKind: detectedDiscoveryFollowUpKind,
+      pendingDiscoveryFollowUpAskedAtTurn: userTurnCount,
+      pendingDiscoveryFollowUpAnsweredAtTurn: undefined,
+    } as RouteSalesMemory;
+
+    outcomeDebug({
+      hypothesisId: "H_PENDING_DISCOVERY",
+      location: "app/api/chat/public/route.ts:pending-follow-up-stored",
+      message: "pending discovery follow-up stored",
+      data: debugLeadState({
+        branch: "direct_answer_first",
+        reason: detectedDiscoveryFollowUpKind,
+      }),
+    });
+  } else if (
+    salesMemory.pendingDiscoveryFollowUpKind &&
+    (pendingDiscoveryFollowUpMatched ||
+      explicitLeadSignalOverridesFollowUpBlock ||
+      configuredFlowAlreadyActive ||
+      (typeof salesMemory.pendingDiscoveryFollowUpAskedAtTurn === "number" &&
+        userTurnCount > salesMemory.pendingDiscoveryFollowUpAskedAtTurn + 1))
+  ) {
+    salesMemory = {
+      ...salesMemory,
+      pendingDiscoveryFollowUpKind: undefined,
+      pendingDiscoveryFollowUpAskedAtTurn: undefined,
+      pendingDiscoveryFollowUpAnsweredAtTurn: undefined,
+    } as RouteSalesMemory;
+  }
+
+  const shouldStoreServiceListContinuation =
+    turnOrchestrationBranch === "direct_answer_first" &&
+    isServiceListQuestion(lastUserText) &&
+    endsWithQuestion(reply) &&
+    !salesMemory.leadCaptured &&
+    !leadPersistAttemptedThisTurn;
+  const serviceDrilldownTopicThisTurn =
+    plannerDecision.step === "service_drilldown"
+      ? plannerDecision.serviceDrilldownTopic || extractServiceDrilldownTopic(lastUserText) || salesMemory.serviceDrilldownTopic
+      : null;
+
+  if (serviceDrilldownTopicThisTurn) {
+    salesMemory = mergeSalesMemory(salesMemory, {
+      serviceDrilldownTopic: serviceDrilldownTopicThisTurn,
+      serviceDrilldownStartedAtTurn:
+        typeof salesMemory.serviceDrilldownStartedAtTurn === "number"
+          ? salesMemory.serviceDrilldownStartedAtTurn
+          : userTurnCount,
+      serviceDrilldownTurns: Math.min(4, (salesMemory.serviceDrilldownTurns ?? 0) + 1),
+      serviceDrilldownAnsweredOnce: true,
+    }) as RouteSalesMemory;
+  } else if (shouldStoreServiceListContinuation) {
+    salesMemory = mergeSalesMemory(salesMemory, {
+      serviceDrilldownTopic: SERVICE_LIST_DRILLDOWN_MARKER,
+      serviceDrilldownStartedAtTurn: userTurnCount,
+      serviceDrilldownTurns: 0,
+      serviceDrilldownAnsweredOnce: false,
+    }) as RouteSalesMemory;
+  } else if (
+    salesMemory.serviceDrilldownTopic &&
+    ((plannerDecision.step === "configured_flow" && plannerDecision.configuredFlowAllowed) ||
+      plannerDecision.step === "contact_capture" ||
+      mustAskContactCaptureNow ||
+      leadPersistAttemptedThisTurn ||
+      salesMemory.leadCaptured ||
+      (typeof salesMemory.serviceDrilldownStartedAtTurn === "number" &&
+        userTurnCount > salesMemory.serviceDrilldownStartedAtTurn + 3))
+  ) {
+    salesMemory = mergeSalesMemory(salesMemory, {
+      serviceDrilldownTopic: undefined,
+      serviceDrilldownStartedAtTurn: undefined,
+      serviceDrilldownTurns: undefined,
+      serviceDrilldownAnsweredOnce: undefined,
+    }) as RouteSalesMemory;
   }
 
   const assistantAskedForLeadContactCapture =
@@ -3410,6 +5338,40 @@ export async function POST(req: Request) {
       replyPreview: redactDebugText(reply),
       responseSource: finalAssistantResponseSource,
     }),
+  });
+  humanDebug("final reply source", {
+    branch: "final_response",
+    reason: finalAssistantResponseSource,
+    responseSource: finalAssistantResponseSource,
+  });
+  plannerDebug("final reply source", {
+    configuredQuestionsComplete,
+    mustAnswerUserQuestionFirst: plannerStepForDebug === "direct_answer_then_discovery",
+    configuredFlowAllowed: plannerConfiguredFlowAllowedForDebug,
+    configuredPromptAllowed: plannerConfiguredPromptAllowedForDebug,
+    exactConfiguredOverrideAllowed: plannerExactConfiguredOverrideAllowedForDebug,
+    serviceDrilldownActive: plannerServiceDrilldownActiveForDebug,
+    outcomeAllowed: plannerOutcomeAllowedForDebug,
+    contactCaptureAllowed: plannerContactCaptureAllowedForDebug,
+    structuredPrefillAllowed: plannerStructuredPrefillAllowedForDebug,
+    finalReplySource: finalAssistantResponseSource,
+    plannerStep: plannerStepForDebug,
+    reason: finalAssistantResponseSource,
+  });
+  plannerDebug("final assistant response before return", {
+    configuredQuestionsComplete,
+    mustAnswerUserQuestionFirst: plannerStepForDebug === "direct_answer_then_discovery",
+    configuredFlowAllowed: plannerConfiguredFlowAllowedForDebug,
+    configuredPromptAllowed: plannerConfiguredPromptAllowedForDebug,
+    exactConfiguredOverrideAllowed: plannerExactConfiguredOverrideAllowedForDebug,
+    serviceDrilldownActive: plannerServiceDrilldownActiveForDebug,
+    outcomeAllowed: plannerOutcomeAllowedForDebug,
+    contactCaptureAllowed: plannerContactCaptureAllowedForDebug,
+    structuredPrefillAllowed: plannerStructuredPrefillAllowedForDebug,
+    finalReplySource: finalAssistantResponseSource,
+    plannerStep: plannerStepForDebug,
+    reason: finalAssistantResponseSource,
+    replyPreview: redactDebugText(reply),
   });
 
   return NextResponse.json(payload);
