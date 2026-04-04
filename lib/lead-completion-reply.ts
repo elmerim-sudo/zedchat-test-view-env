@@ -17,17 +17,67 @@ function trimCopy(value: string): string {
   return s.slice(0, 400);
 }
 
+function normalizeReplyLang(replyLang: ReplyLang | string): ReplyLang {
+  const lang = String(replyLang || "").toLowerCase();
+  if (lang === "fi" || lang === "en" || lang === "fr" || lang === "sv" || lang === "de" || lang === "es" || lang === "pt") {
+    return lang;
+  }
+  return "en";
+}
+
+const leadFlowText = {
+  contactCaptureQuestion: {
+    fi: "Selvä — laita sähköposti tai puhelinnumero, niin laitetaan tää eteenpäin?",
+    en: "Got it — share your email or phone number so we can move this forward?",
+    fr: "Parfait — peux-tu partager ton e-mail ou ton numéro de téléphone pour avancer ?",
+    sv: "Toppen — kan du dela din e-post eller ditt telefonnummer så går vi vidare?",
+    de: "Alles klar — kannst du deine E-Mail oder Telefonnummer teilen, damit wir weitermachen können?",
+    es: "Perfecto — ¿puedes compartir tu correo o teléfono para que avancemos?",
+    pt: "Perfeito — podes partilhar o teu e-mail ou número de telefone para avançarmos?",
+  },
+  leadSavedStatusLine: {
+    fi: "Yhteystiedot tallennettu.",
+    en: "Your contact details have been saved.",
+    fr: "Vos coordonnées ont bien été enregistrées.",
+    sv: "Dina kontaktuppgifter har sparats.",
+    de: "Ihre Kontaktdaten wurden gespeichert.",
+    es: "Tus datos de contacto se han guardado.",
+    pt: "Os seus dados de contacto foram guardados.",
+  },
+  leadDuplicateStatusLine: {
+    fi: "Tämä sähköposti on jo tallennettu.",
+    en: "We already have this email on file.",
+    fr: "Nous avons déjà cet e-mail enregistré.",
+    sv: "Vi har redan den här e-postadressen sparad.",
+    de: "Diese E-Mail-Adresse haben wir bereits gespeichert.",
+    es: "Ya tenemos este correo guardado.",
+    pt: "Já temos este e-mail guardado.",
+  },
+  manualEmailCompletion: {
+    fi: "Mahtavaa — otamme sinuun pian yhteyttä!",
+    en: "Great — we’ll be in touch soon!",
+    fr: "Parfait — nous vous contacterons bientôt !",
+    sv: "Perfekt — vi kontaktar dig snart!",
+    de: "Perfekt — wir melden uns bald bei Ihnen!",
+    es: "Perfecto — nos pondremos en contacto contigo pronto.",
+    pt: "Perfeito — entraremos em contacto em breve.",
+  },
+} as const;
+
+export function leadContactCaptureQuestion(replyLang: ReplyLang): string {
+  const lang = normalizeReplyLang(replyLang);
+  return leadFlowText.contactCaptureQuestion[lang];
+}
+
 /** Short line under the assistant bubble (embed / UI). */
 export function leadSavedStatusLine(replyLang: ReplyLang): string {
-  return replyLang === "fi"
-    ? "Yhteystiedot tallennettu."
-    : "Your contact details have been saved.";
+  const lang = normalizeReplyLang(replyLang);
+  return leadFlowText.leadSavedStatusLine[lang];
 }
 
 export function leadDuplicateStatusLine(replyLang: ReplyLang): string {
-  return replyLang === "fi"
-    ? "Tämä sähköposti on jo tallennettu."
-    : "We already have this email on file.";
+  const lang = normalizeReplyLang(replyLang);
+  return leadFlowText.leadDuplicateStatusLine[lang];
 }
 
 /** Assistant message when the same email was sent again in-chat. */
@@ -74,7 +124,7 @@ export function buildLeadCompletionReply(params: {
   if (custom) return custom;
 
   const kb = trimCopy(params.kbGroundedNextStep || "");
-  const lang = params.replyLang;
+  const lang = normalizeReplyLang(params.replyLang);
 
   if (kb && !params.leadFollowupCopy) {
     if (lang === "fi") {
@@ -107,8 +157,5 @@ export function buildLeadCompletionReply(params: {
   }
 
   // manual_email (default)
-  if (lang === "fi") {
-    return "Kiitos — lähetämme seuraavat tiedot sähköpostiin.";
-  }
-  return "Thanks — we’ll follow up with the next details by email.";
+  return leadFlowText.manualEmailCompletion[lang];
 }

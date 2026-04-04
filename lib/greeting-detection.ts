@@ -79,6 +79,9 @@ export function userExpressesConfusionOrMetaComplaint(text: string): boolean {
   if (t.length < 3) return false;
   return (
     /^(häh|hä|what|huh)\b/i.test(t) ||
+    /\b(mitä tarkoitat|mitä tarkotat|mitä tarkotit|what do you mean|what exactly do you mean|miksi sanoit|miksi sanoit noin|why did you say|why say that|ai missä|ai mihin|which place do you mean|where do you mean)\b/i.test(
+      t
+    ) ||
     /\b(miksi et|miks et|mikset|why (didn|won)|why don't|why not|en ymmärt|en ymmarra|don't understand|do not understand|miksi sä|miksi sinä|mikset sä|mitä sä|mitä sinä|mitä helv|what are you|mikä tämä on|mikä hitto|selitä|explain yourself|robotti|robot|skripti|script)\b/i.test(
       t
     ) ||

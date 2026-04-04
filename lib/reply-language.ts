@@ -2,7 +2,7 @@
  * Single source of truth for which human-visible language the assistant should use
  * for system strings, lead completion, and fallbacks in a chat turn.
  */
-export type ReplyLang = "fi" | "en";
+export type ReplyLang = "fi" | "en" | "fr" | "sv" | "de" | "es" | "pt";
 
 const FI_HINT =
   /\b(moi|hei|terve|kiitos|mikä|mitä|mita|mika|paljonko|hinta|maksaa|kyllä|kylla|joo|juu|voitko|voisitko|tarvitsen|haluan|olen|tämä|tama|myös|myos|vai|onko|hyvä|hyva|auttaa|voisin|haluaisin|tarvitsisin|palvelu|tilaus|tilata)\b/i;
@@ -29,6 +29,11 @@ function parseAcceptLanguage(header: string | null | undefined): ReplyLang | nul
   const part = header.split(",")[0]?.trim().toLowerCase() ?? "";
   if (part.startsWith("fi")) return "fi";
   if (part.startsWith("en")) return "en";
+  if (part.startsWith("fr")) return "fr";
+  if (part.startsWith("sv")) return "sv";
+  if (part.startsWith("de")) return "de";
+  if (part.startsWith("es")) return "es";
+  if (part.startsWith("pt")) return "pt";
   return null;
 }
 
@@ -65,7 +70,7 @@ export function resolveReplyLanguage(params: {
   const fromAccept = parseAcceptLanguage(params.acceptLanguageHeader);
   if (fromAccept) return fromAccept;
 
-  return "fi";
+  return "en";
 }
 
 /**
@@ -80,7 +85,7 @@ export function resolveReplyLanguageFromSnippet(params: {
   const raw = String(params.explicitReplyLang || "")
     .trim()
     .toLowerCase();
-  if (raw === "fi" || raw === "en") return raw;
+  if (raw === "fi" || raw === "en" || raw === "fr" || raw === "sv" || raw === "de" || raw === "es" || raw === "pt") return raw;
 
   const t = stripEmails(params.text || "");
   const s = scoreSnippet(t);
@@ -90,5 +95,5 @@ export function resolveReplyLanguageFromSnippet(params: {
   const fromAccept = parseAcceptLanguage(params.acceptLanguageHeader);
   if (fromAccept) return fromAccept;
 
-  return "fi";
+  return "en";
 }

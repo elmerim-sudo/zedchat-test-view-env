@@ -168,7 +168,7 @@ export function buildChatLeadEmailBodies(params: {
 
   const html = `
       <div style="font-family:Arial,sans-serif;line-height:1.5;color:#111;">
-        <h2 style="margin:0 0 16px;">Uusi chatbot-liidi</h2>
+        <h2 style="margin:0 0 16px;">New chatbot-lead</h2>
         <table style="border-collapse:collapse;width:100%;max-width:760px;margin-bottom:12px;">
           <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Chatbot</strong></td><td style="padding:8px;border:1px solid #ddd;">${escapeHtml(
             chatbot

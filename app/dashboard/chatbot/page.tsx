@@ -103,7 +103,7 @@ const ChatbotPage = () => {
   );
   const [leadDestinationEmail, setLeadDestinationEmail] = useState("");
   const [leadMagnet, setLeadMagnet] = useState("");
-  const [targetAudience, setTargetAudience] = useState("");
+  const [targetAudienceDisplay, setTargetAudienceDisplay] = useState("");
   const [mainOutcome, setMainOutcome] = useState("");
   const [ctaLabel, setCtaLabel] = useState("");
   const [ctaUrl, setCtaUrl] = useState("");
@@ -234,7 +234,9 @@ const ChatbotPage = () => {
             String(profile.leadDestinationEmail || profile.lead_destination_email || "")
           );
           setLeadMagnet(String(profile.leadMagnet || profile.lead_magnet || ""));
-          setTargetAudience(String(profile.targetAudience || profile.target_audience || ""));
+          setTargetAudienceDisplay(
+            String(profile.targetAudience || profile.target_audience || "")
+          );
           setMainOutcome(String(profile.mainOutcome || profile.main_outcome || ""));
           const loadedCta = String(
             profile.callToActionLabel ||
@@ -375,7 +377,7 @@ const ChatbotPage = () => {
         if (salesOutcomeMode === "lead") {
           saveBody.lead_destination_email = leadDestinationEmail;
           saveBody.lead_magnet = leadMagnet;
-          saveBody.target_audience = targetAudience;
+          saveBody.target_audience = "b2b";
           saveBody.main_outcome = mainOutcome;
           saveBody.cta_label = "";
           saveBody.cta_url = "";
@@ -387,7 +389,7 @@ const ChatbotPage = () => {
           ].filter((q) => q.label.length > 0);
           saveBody.lead_questions = lead_questions;
         } else if (salesOutcomeMode === "booking") {
-          saveBody.target_audience = targetAudience;
+          saveBody.target_audience = "b2b";
           saveBody.main_outcome = mainOutcome;
           saveBody.cta_label = ctaLabel;
           saveBody.cta_url = ctaUrl;
@@ -590,9 +592,6 @@ const ChatbotPage = () => {
           profile.leadDestinationEmail || profile.lead_destination_email || ""
         );
         const storedMagnet = String(profile.leadMagnet || profile.lead_magnet || "");
-        const storedAudience = String(
-          profile.targetAudience || profile.target_audience || ""
-        );
         const storedMain = String(profile.mainOutcome || profile.main_outcome || "");
         const storedCta = String(
           profile.callToActionLabel ||
@@ -626,7 +625,6 @@ const ChatbotPage = () => {
         return (
           leadDestinationEmail !== storedEmail ||
           leadMagnet !== storedMagnet ||
-          targetAudience !== storedAudience ||
           mainOutcome !== storedMain ||
           ctaDirty ||
           lqChanged
@@ -1095,8 +1093,8 @@ const ChatbotPage = () => {
                   <label className="text-xs text-zinc-400">{c.targetAudience}</label>
                   <input
                     type="text"
-                    value={targetAudience}
-                    onChange={(e) => setTargetAudience(e.target.value)}
+                    value={targetAudienceDisplay}
+                    onChange={(e) => setTargetAudienceDisplay(e.target.value)}
                     className="w-full rounded-md border border-white/10 bg-[#050509] px-3 py-2 text-sm text-white"
                     placeholder={c.audiencePlaceholder}
                   />
@@ -1238,8 +1236,8 @@ const ChatbotPage = () => {
                       <label className="text-xs text-zinc-400">{c.targetAudience}</label>
                       <input
                         type="text"
-                        value={targetAudience}
-                        onChange={(e) => setTargetAudience(e.target.value)}
+                        value={targetAudienceDisplay}
+                        onChange={(e) => setTargetAudienceDisplay(e.target.value)}
                         className="w-full rounded-md border border-white/10 bg-[#050509] px-3 py-2 text-sm text-white"
                         placeholder={c.audiencePlaceholder}
                       />

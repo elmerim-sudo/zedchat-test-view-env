@@ -53,6 +53,8 @@ export type ChatTurnPlannerInput = {
   validContactDetected: boolean;
   canPersistContactNow: boolean;
   directAnswerFirstActive: boolean;
+  objectionOrDeclineActive: boolean;
+  configuredRepeatBlocked: boolean;
   configuredFlowActive: boolean;
   configuredQuestionsComplete: boolean;
   shouldAskContactCaptureNow: boolean;
@@ -179,48 +181,8 @@ export function shouldEnterServiceDrilldown(input: ChatTurnPlannerInput): {
   reason: string;
   topic: string | null;
 } {
-  if (input.leadCaptured) return { active: false, reason: "lead_already_captured", topic: null };
-  if (input.awaitingLeadContactCapture) return { active: false, reason: "awaiting_contact_capture", topic: null };
-  if (input.acceptedPreviousOutcomeOffer || input.explicitLeadInterest || input.explicitContactOrDemo) {
-    return { active: false, reason: "explicit_lead_signal", topic: null };
-  }
-
-  const shortTopic = extractServiceDrilldownTopic(input.lastUserText);
-  const cameFromServiceQuestion =
-    previousAssistantAskedServiceClarifier(input.previousAssistantText || "") ||
-    previousAssistantDiscussedServices(input.previousAssistantText || "") ||
-    isRecentServiceListContext(input);
-
-  if (shortTopic && cameFromServiceQuestion) {
-    return {
-      active: true,
-      reason: "short_service_subtopic_reply",
-      topic: shortTopic,
-    };
-  }
-
-  const serviceCooldownActive =
-    Boolean(input.serviceDrilldownTopic) &&
-    input.serviceDrilldownTopic !== SERVICE_LIST_DRILLDOWN_MARKER &&
-    (input.serviceDrilldownTurns ?? 0) < 2 &&
-    Boolean(input.serviceDrilldownAnsweredOnce) &&
-    !input.directAnswerFirstActive &&
-    !input.configuredFlowActive &&
-    (input.userDescribesProblemState ||
-      input.hasRealBusinessSignal ||
-      input.meaningfulLeadInterest ||
-      input.discoveryEngaged ||
-      input.substantiveUserTurnCount >= 2);
-
-  if (serviceCooldownActive) {
-    return {
-      active: true,
-      reason: "service_drilldown_cooldown",
-      topic: input.serviceDrilldownTopic || null,
-    };
-  }
-
-  return { active: false, reason: "service_drilldown_not_active", topic: null };
+  void input;
+  return { active: false, reason: "service_drilldown_disabled", topic: null };
 }
 
 export function shouldStayInServiceDrilldown(input: ChatTurnPlannerInput): {
@@ -228,7 +190,8 @@ export function shouldStayInServiceDrilldown(input: ChatTurnPlannerInput): {
   reason: string;
   topic: string | null;
 } {
-  return shouldEnterServiceDrilldown(input);
+  void input;
+  return { active: false, reason: "service_drilldown_disabled", topic: null };
 }
 
 function basePlan(params: {
@@ -406,10 +369,27 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
   const configuredFlowActuallyAllowed =
     hasNextConfiguredQuestion &&
     input.configuredFlowActive &&
-    !input.directAnswerFirstActive;
+    !input.configuredRepeatBlocked &&
+    !input.directAnswerFirstActive &&
+    !input.greetingModeActive &&
+    !input.userCorrectionActive &&
+    !input.confusionRecoveryActive;
+  const contactCaptureActuallyAllowed =
+    input.shouldAskContactCaptureNow &&
+    configuredChainActuallyComplete &&
+    !hasNextConfiguredQuestion &&
+    !input.configuredRepeatBlocked &&
+    !input.directAnswerFirstActive &&
+    !input.greetingModeActive &&
+    !input.userCorrectionActive &&
+    !input.confusionRecoveryActive &&
+    !input.pendingDiscoveryFollowUpBlocksOutcome &&
+    !input.humanDiscoveryBridgeBlock;
   const outcomeAllowed =
     (!serviceDrilldown.active || promotionDecision.ready) &&
     !input.directAnswerFirstActive &&
+    !input.objectionOrDeclineActive &&
+    !input.configuredRepeatBlocked &&
     !input.socialWellbeingTurn &&
     !input.greetingModeActive &&
     !input.pendingDiscoveryFollowUpBlocksOutcome &&
@@ -453,15 +433,14 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
     });
   }
 
-  if (input.directAnswerFirstActive) {
+  if (input.greetingModeActive) {
     return basePlan({
-      step: "direct_answer_then_discovery",
-      turnType: "direct_answer",
-      reason: "direct_answer_first",
-      directAnswerFirst: true,
+      step: "greeting",
+      turnType: "greeting",
+      reason: "greeting_mode",
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
-      finalReplySource: "direct_answer_humanized",
+      finalReplySource: "humanized_discovery",
     });
   }
 
@@ -476,14 +455,30 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
     });
   }
 
-  if (
-    input.shouldAskContactCaptureNow &&
-    configuredChainActuallyComplete &&
-    !hasNextConfiguredQuestion &&
-    !serviceDrilldown.active &&
-    !input.pendingDiscoveryFollowUpBlocksOutcome &&
-    !input.humanDiscoveryBridgeBlock
-  ) {
+  if (input.directAnswerFirstActive) {
+    return basePlan({
+      step: "direct_answer_then_discovery",
+      turnType: "direct_answer",
+      reason: "direct_answer_first",
+      directAnswerFirst: true,
+      mustAskFollowUp: true,
+      structuredPrefillAllowed: structuredPrefillAllowedBase,
+      finalReplySource: "direct_answer_humanized",
+    });
+  }
+
+  if (input.objectionOrDeclineActive) {
+    return basePlan({
+      step: "discovery",
+      turnType: "discovery",
+      reason: "objection_or_decline",
+      mustAskFollowUp: true,
+      structuredPrefillAllowed: structuredPrefillAllowedBase,
+      finalReplySource: "humanized_discovery",
+    });
+  }
+
+  if (contactCaptureActuallyAllowed) {
     return basePlan({
       step: "contact_capture",
       turnType: "contact_capture",
@@ -508,19 +503,6 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
       configuredQuestionLabel: input.nextConfiguredQuestionLabel || undefined,
       structuredPrefillAllowed: true,
       finalReplySource: "exact_configured_question",
-    });
-  }
-
-  if (serviceDrilldown.active) {
-    return basePlan({
-      step: "service_drilldown",
-      turnType: "discovery",
-      reason: serviceDrilldown.reason,
-      serviceDrilldownActive: true,
-      mustAskFollowUp: true,
-      serviceDrilldownTopic: serviceDrilldown.topic,
-      structuredPrefillAllowed: structuredPrefillAllowedBase,
-      finalReplySource: "humanized_discovery",
     });
   }
 
@@ -566,17 +548,6 @@ export function planChatTurn(input: ChatTurnPlannerInput): ChatTurnPlan {
           ? "explicit_lead_signal"
           : "outcome_allowed",
       outcomeAllowed: true,
-      mustAskFollowUp: true,
-      structuredPrefillAllowed: structuredPrefillAllowedBase,
-      finalReplySource: "humanized_discovery",
-    });
-  }
-
-  if (input.greetingModeActive) {
-    return basePlan({
-      step: "greeting",
-      turnType: "greeting",
-      reason: "greeting_mode",
       mustAskFollowUp: true,
       structuredPrefillAllowed: structuredPrefillAllowedBase,
       finalReplySource: "humanized_discovery",

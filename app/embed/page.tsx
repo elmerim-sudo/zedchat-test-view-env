@@ -480,9 +480,11 @@ const EmbedPage = () => {
           process.env.NODE_ENV !== "production"
             ? (parsedError?.reason || parsedError?.error || "").toString().trim()
             : "";
+        const parsed429 =
+          typeof parsedError?.error === "string" ? parsedError.error.trim() : "";
         const friendly429 =
-          typeof parsedError?.error === "string" && parsedError.error.trim()
-            ? parsedError.error.trim()
+          parsed429 && !/\b429\b/i.test(parsed429)
+            ? parsed429
             : locale === "fi"
             ? "Viestejä tuli nyt vähän liian nopeasti. Kokeile hetken päästä uudelleen."
             : "Messages came in a bit too fast. Please try again in a moment.";
@@ -503,6 +505,18 @@ const EmbedPage = () => {
       }
     } catch (err) {
       console.error(err);
+      const locale = normalizeWidgetLang(widgetLang) || "fi";
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content:
+            locale === "fi"
+              ? "Yhteydessä tuli häiriö. Kokeile hetken päästä uudelleen."
+              : "There was a connection issue. Please try again in a moment.",
+          section: null,
+        },
+      ]);
     } finally {
       if (inFlightTurnKeyRef.current === turnKey) {
         inFlightTurnKeyRef.current = null;

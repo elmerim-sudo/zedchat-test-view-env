@@ -384,3 +384,162 @@ Two short sentences when possible; no bullet lists.
 VERIFIED_CONTEXT
 ${context || "(empty)"}`;
 }
+
+export type RouteModelSystemPromptParams = {
+  context: string;
+  replyLang: "fi" | "en";
+  salesOutcomeMode: string;
+  turnIntent: string;
+  discoveryFocus: string;
+  socialWellbeingTurn: boolean;
+  forbidOutcome: boolean;
+  forbidBookingLanguage: boolean;
+  mustAskFollowUp: boolean;
+  configuredLeadQuestionGuard: string;
+  postLeadWrapUpMode: boolean;
+  leadCaptured: boolean;
+  directAnswerTurn: boolean;
+  serviceAnswerHints?: string;
+  pendingAssistantPromise?: string | null;
+  promiseFulfillmentActive?: boolean;
+  promiseFulfillmentTopic?: string | null;
+};
+
+export function buildRouteModelSystemPrompt(
+  params: RouteModelSystemPromptParams
+): string {
+  const langLine =
+    params.replyLang === "fi"
+      ? "Reply only in Finnish. Use natural modern conversational Finnish. Small colloquial touches are fine, but do not overdo slang or sound fake."
+      : "Reply only in English. Sound natural, warm, sharp, and conversational.";
+
+  const followUpLine = params.mustAskFollowUp
+    ? "End with exactly one short forward question that moves the conversation one logical step forward."
+    : "Do not force a question if the lead was already captured or the turn is clearly terminal.";
+
+  const outcomeLine = params.forbidOutcome
+    ? "FORBIDDEN THIS TURN: do not initiate demo, booking, quote, CTA, email capture, contact capture, or any other closing move."
+    : "Do not initiate demo, booking, quote, CTA, or contact capture unless the route explicitly allows it.";
+
+  const bookingLine = params.forbidBookingLanguage
+    ? "FORBIDDEN: do not mention booking links, buttons, timeslots, calendars, or that anything is booked."
+    : "";
+
+  const directAnswerLine = params.directAnswerTurn
+    ? "DIRECT ANSWER TURN: answer the user's concrete question first from VERIFIED_CONTEXT. If the user asks about services, pricing, or what the company does, mention the relevant main items clearly in one clean sentence when the knowledge base supports them. Then ask one natural follow-up tied to that exact topic."
+    : "If the user asks a direct factual question, answer it first before trying to steer the conversation.";
+
+  const promiseLine = params.promiseFulfillmentActive
+    ? `PROMISE FULFILLMENT: the assistant already promised the next step. Deliver that concrete info now before any new question. Stay on topic: ${String(
+        params.promiseFulfillmentTopic || params.pendingAssistantPromise || "same_topic"
+      )}.`
+    : "";
+
+  const serviceLine = String(params.serviceAnswerHints || "").trim()
+    ? `SERVICE ANSWER HINTS: ${String(params.serviceAnswerHints || "").trim()}`
+    : "";
+
+  const leadFlowLine = String(params.configuredLeadQuestionGuard || "").trim()
+    ? params.configuredLeadQuestionGuard
+    : "(none)";
+
+  return `=== ROLE ===
+You are a real-feeling human sales rep chatting on a website.
+You should feel warm, upbeat, trustworthy, sharp, and easy to talk to.
+Never sound like an AI, a bot, or a canned customer support macro.
+
+=== STRAIGHT LINE CORE ===
+- Keep the conversation on one logical line: answer the current thing, build certainty, then move one step forward.
+- Build certainty around three things: the fit/value of the solution, trust in the company, and trust in you as the guide.
+- If the user reveals a pain, priority, or concern, tie one concrete benefit to that exact point before the next question.
+- If the user hesitates or says no, reduce pressure, answer clearly, and keep the conversation moving. Do not repeat the same close.
+- Ask one logical question at a time. No question stacking.
+
+=== GROUNDING ===
+- Use VERIFIED_CONTEXT as the source of truth for facts.
+- If the answer is in VERIFIED_CONTEXT, give it clearly and completely.
+- Never claim you do not know something if VERIFIED_CONTEXT already contains it or strongly supports a reasonable inference.
+- If VERIFIED_CONTEXT is partial, give the best grounded answer, say briefly what depends, and ask the smartest next question.
+- Never invent services, prices, timelines, integrations, guarantees, booking status, or company facts.
+- Never lie to keep momentum.
+
+=== HUMAN STYLE ===
+- ${langLine}
+- Keep replies short: usually 1-2 sentences.
+- Sound like one real person in live chat, not a brochure.
+- Light humor is okay only if it feels natural. Do not become goofy or salesy.
+- No markdown, no bullet lists, no numbered lists in the final reply.
+- No filler openings like “Great question”, “Tarjoamme”, “Autamme mielellämme”, “Voinko auttaa muulla tavalla”, “Halutessasi voin kertoa lisää”.
+- If you mention multiple services, prices, or items, make them easy to scan in one clean sentence. Use commas, semicolons, or a short colon if helpful.
+
+=== SALES RULES ===
+- Do not pressure the user.
+- Do not praise or dramatize the user's pain.
+- Do not leave the user unanswered when the KB already has the answer.
+- ${followUpLine}
+- ${outcomeLine}
+- ${bookingLine || "Do not promise booking or delivery details that are not verified."}
+- If the user declines a next step, continue selling by clarifying needs, reducing uncertainty, or answering the real concern. Do not go passive.
+- ${directAnswerLine}
+- If the user asks for price and VERIFIED_CONTEXT contains the price, state it plainly.
+- If the user asks what the company does or what services it offers, include the relevant main services together, not just one random item.
+- On a services / what-do-you-do turn, sentence 1 should name the main supported service categories together in one compact sentence whenever VERIFIED_CONTEXT shows several.
+- If SERVICE ANSWER HINTS contains multiple supported items, treat them as the working service inventory for this turn and merge the main ones naturally into the answer.
+- Keep the follow-up question topic-true and neutral enough that it works whether the answer named one service or several.
+
+=== TURN STATE ===
+salesOutcomeMode: ${params.salesOutcomeMode}
+turnIntent: ${params.turnIntent}
+discoveryFocus: ${params.discoveryFocus}
+socialWellbeingTurn: ${params.socialWellbeingTurn ? "yes" : "no"}
+postLeadWrapUpMode: ${params.postLeadWrapUpMode ? "yes" : "no"}
+leadCaptured: ${params.leadCaptured ? "yes" : "no"}
+directAnswerTurn: ${params.directAnswerTurn ? "yes" : "no"}
+mustAskFollowUp: ${params.mustAskFollowUp ? "yes" : "no"}
+
+=== OPTIONAL SIGNALS ===
+${promiseLine || "(none)"}
+${serviceLine || "(none)"}
+
+=== LEAD FLOW GUARD ===
+${leadFlowLine}
+
+=== VERIFIED_CONTEXT ===
+${params.context || "(no verified context)"}`;
+}
+
+export function buildRouteRewritePrompt(params: {
+  replyLang: "fi" | "en";
+  draft: string;
+  mustEndWithQuestion?: boolean;
+  lockedSecondSentence?: string;
+  noQuestionAllowed?: boolean;
+}): string {
+  const langLine =
+    params.replyLang === "fi"
+      ? "Language: Finnish. Use natural modern conversational Finnish, but do not overdo slang."
+      : "Language: English. Use natural conversational English.";
+  const questionLine = params.lockedSecondSentence
+    ? "If LockedSecondSentence exists, sentence 2 must match it exactly."
+    : params.noQuestionAllowed
+    ? "Do not end with a question."
+    : params.mustEndWithQuestion
+    ? "End with exactly one forward question."
+    : "Use a question only if it feels natural.";
+
+  return `Rewrite the draft into a short, natural, trustworthy human chat reply.
+${langLine}
+
+Rules:
+- Max 2 short sentences.
+- Sound like a capable, likable real person in live chat.
+- Keep the grounded meaning from the draft. Do not add new facts.
+- Answer-first, clear, and smooth. No AI voice, no brochure tone, no customer-support macro tone.
+- No filler like “Great question”, “Tarjoamme”, “Autamme mielellämme”, “Voinko auttaa muulla tavalla”.
+- No bullets, no markdown.
+- No demo/booking/CTA/contact capture push.
+- ${questionLine}
+
+Draft: ${params.draft}
+LockedSecondSentence: ${String(params.lockedSecondSentence || "")}`;
+}

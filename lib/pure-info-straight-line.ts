@@ -20,11 +20,46 @@ function hasAny(text: string, patterns: RegExp[]): boolean {
   return patterns.some((re) => re.test(text));
 }
 
+function cleanContextChunk(text: string): string {
+  return String(text || "")
+    .replace(/^[-*•\d.)]+\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function splitContextLines(context: string): string[] {
-  return String(context || "")
+  const raw = String(context || "");
+  const baseLines = raw
     .split(/\r?\n/)
-    .map((l) => l.replace(/^[-*•\d.)]+\s*/, "").trim())
+    .map(cleanContextChunk)
     .filter(Boolean);
+
+  const chunks: string[] = [];
+
+  for (const line of baseLines) {
+    chunks.push(line);
+
+    if (line.length > 80) {
+      const sentenceParts = line
+        .split(/(?<=[.!?])\s+|(?<=[:;])\s+/)
+        .map(cleanContextChunk)
+        .filter((part) => part.length >= 6 && part !== line);
+      chunks.push(...sentenceParts);
+    }
+
+    if (/:/.test(line)) {
+      const [, tail] = line.split(/:(.+)/, 2);
+      if (tail) {
+        const listParts = tail
+          .split(/\s*\|\s*|,\s+|\/|\s+(?:ja|sekä|and|including)\s+/i)
+          .map(cleanContextChunk)
+          .filter((part) => part.length >= 4);
+        chunks.push(...listParts);
+      }
+    }
+  }
+
+  return [...new Map(chunks.map((chunk) => [norm(chunk), chunk])).values()];
 }
 
 const SERVICES_INTENT_PATTERNS_RAW: RegExp[] = [
@@ -140,9 +175,11 @@ export function extractContextServiceHints(context: string, maxLines: number): s
 
   const scored = filtered.map((line) => {
     let score = 0;
-    if (concreteServiceRe.test(line)) score += 3;
+    const matches = line.match(new RegExp(concreteServiceRe.source, "gi")) || [];
+    if (matches.length > 0) score += Math.min(5, matches.length + 1);
     if (/[,:/]|(?:\s-\s)/.test(line)) score += 1;
     if (/\b(and|sekä|myös|including|esimerkiksi|for example)\b/i.test(line)) score += 1;
+    if (matches.length >= 2) score += 2;
     if (fluffRe.test(line) && !concreteServiceRe.test(line)) score -= 2;
     return { line, score };
   });
