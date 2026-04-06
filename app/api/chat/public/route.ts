@@ -2006,22 +2006,45 @@ export async function POST(req: Request) {
       replyLang,
     });
 
-    reply = await buildModelReply({
-      messages,
-      lastUserText,
-      context,
-      replyLang,
-      turnIntent,
-      discoveryFocus,
-      salesOutcomeMode: salesOutcomeConfig.mode,
-      socialWellbeingTurn,
-      forbidOutcome: !shouldOfferOutcomeNow || socialWellbeingTurn || mustAskContactCaptureNow,
-      forbidBookingLanguage: salesOutcomeConfig.mode === "lead" && !salesMemory.leadCaptured,
-      mustAskFollowUp,
-      configuredLeadQuestionGuard,
-      postLeadWrapUpMode,
-      leadCaptured: Boolean(salesMemory.leadCaptured),
-    });
+    try {
+      reply = await buildModelReply({
+        messages,
+        lastUserText,
+        context,
+        replyLang,
+        turnIntent,
+        discoveryFocus,
+        salesOutcomeMode: salesOutcomeConfig.mode,
+        socialWellbeingTurn,
+        forbidOutcome: !shouldOfferOutcomeNow || socialWellbeingTurn || mustAskContactCaptureNow,
+        forbidBookingLanguage: salesOutcomeConfig.mode === "lead" && !salesMemory.leadCaptured,
+        mustAskFollowUp,
+        configuredLeadQuestionGuard,
+        postLeadWrapUpMode,
+        leadCaptured: Boolean(salesMemory.leadCaptured),
+      });
+    } catch (error) {
+      const status = Number((error as any)?.status ?? 0);
+      const code = String((error as any)?.code ?? "");
+      const type = String((error as any)?.type ?? "");
+      const isUpstreamQuotaOrRateLimit =
+        status === 429 ||
+        code === "insufficient_quota" ||
+        code === "rate_limit_exceeded" ||
+        type === "insufficient_quota" ||
+        type === "rate_limit_exceeded";
+
+      if (!isUpstreamQuotaOrRateLimit) throw error;
+
+      console.error("buildModelReply failed with upstream quota/rate limit", {
+        sessionId: sessionId ?? null,
+        widgetId: widgetId ?? null,
+        status,
+        code: code || null,
+        type: type || null,
+      });
+      reply = hardcodedFallback(replyLang, "no_reply");
+    }
 
     if (!reply) {
       reply = hardcodedFallback(replyLang, "no_reply");
@@ -2112,11 +2135,30 @@ export async function POST(req: Request) {
     }
   } else if (salesOutcomeConfig.enabled && outcomeContext.mode === "booking") {
     const settingsBookingUrl = resolveWidgetCtaUrl(outcomeContext.callToActionUrl);
+    const bookingIntentExplicit = isExplicitBookingIntent(lastUserText);
+    const bookingAffirmative = isAffirmativeToBookingOffer(lastUserText, previousAssistantText);
+    const bookingBuyingSignal = isBuyingSignal(lastUserText);
+    const bookingContactOrDemo = explicitContactOrDemoRequest(lastUserText);
+    const bookingPracticalProgressionOrInterest =
+      bookingIntentExplicit || bookingAffirmative || bookingBuyingSignal || bookingContactOrDemo;
+    const bookingSoftProgressionEligible =
+      !greetingModeActive &&
+      !pureInfoModeActive &&
+      !noiseUserMessage &&
+      !socialWellbeingTurn &&
+      !userCorrectionActive &&
+      !confusionRecoveryActive &&
+      !isClarificationOrInterruption(lastUserText) &&
+      bookingPracticalProgressionOrInterest;
+    const bookingProgressionReady =
+      substantiveUserTurnCount >= 2 &&
+      bookingSoftProgressionEligible;
     const bookingGateAllow =
-      isExplicitBookingIntent(lastUserText) ||
-      isAffirmativeToBookingOffer(lastUserText, previousAssistantText) ||
-      (isBuyingSignal(lastUserText) && substantiveUserTurnCount >= 2) ||
-      explicitContactOrDemoRequest(lastUserText);
+      bookingIntentExplicit ||
+      bookingAffirmative ||
+      (bookingBuyingSignal && substantiveUserTurnCount >= 2) ||
+      bookingContactOrDemo ||
+      bookingProgressionReady;
 
     if (settingsBookingUrl && bookingGateAllow) {
       const selected = selectCtaVariant({
