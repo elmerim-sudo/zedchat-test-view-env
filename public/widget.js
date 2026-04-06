@@ -158,6 +158,7 @@
         var htmlRightBackup = "";
         var bodyScrollLocked = false;
         var scrollYBackup = 0;
+        var ENABLE_MOBILE_SCROLL_LOCK = false;
 
         /* ─── Responsive helpers ─── */
         function isMobile() {
@@ -208,6 +209,7 @@
            when chat is open — critical for iOS Safari
            ═══════════════════════════════════════════ */
         function lockBodyScroll() {
+          if (!ENABLE_MOBILE_SCROLL_LOCK) return;
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS1',location:'public/widget.js:lockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] lockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',scrollY:window.scrollY||window.pageYOffset||0,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
@@ -243,6 +245,20 @@
         }
 
         function unlockBodyScroll() {
+          if (!ENABLE_MOBILE_SCROLL_LOCK) {
+            bodyOverflowBackup = "";
+            bodyPositionBackup = "";
+            bodyTopBackup = "";
+            bodyLeftBackup = "";
+            bodyRightBackup = "";
+            htmlOverflowBackup = "";
+            htmlPositionBackup = "";
+            htmlTopBackup = "";
+            htmlLeftBackup = "";
+            htmlRightBackup = "";
+            bodyScrollLocked = false;
+            return;
+          }
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',willReturnEarly:!bodyOverflowBackup&&!bodyPositionBackup,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
