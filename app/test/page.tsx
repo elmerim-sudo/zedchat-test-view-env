@@ -4,11 +4,7 @@ import Script from "next/script";
 const Page = () => {
   return (
     <div>
-      <Script
-        src="http://localhost:3002"
-        data-id="a6afa329-a3c5-4104-b71b-e23717929846"
-        defer
-      ></Script>
+     <script src="http://localhost:3000/widget.js" data-id="a4476a08-1982-4225-8093-775bc72a34a9" data-lang="fi" defer></script>
     </div>
   );
 };
