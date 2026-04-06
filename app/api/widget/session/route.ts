@@ -29,6 +29,7 @@ function resolveAllowedOrigin(originHeader: string | null): string | null {
 
 export async function POST(req: Request) {
   try {
+    const requestOrigin = req.headers.get("origin");
     const rawBody = await req.json().catch(() => null);
     const parsed = widgetSessionSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -86,7 +87,10 @@ export async function POST(req: Request) {
       .sign(secret);
 
     const response = NextResponse.json({ token });
-    const allowedOrigin = resolveAllowedOrigin(req.headers.get("origin"));
+    const allowedOrigin = resolveAllowedOrigin(requestOrigin);
+    // #region agent log
+    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE7',location:'app/api/widget/session/route.ts:post-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] POST origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null,widgetId:widget_id},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     if (allowedOrigin) {
       response.headers.set("Access-Control-Allow-Origin", allowedOrigin);
       response.headers.set("Vary", "Origin");
@@ -102,7 +106,11 @@ export async function POST(req: Request) {
 }
 
 export async function OPTIONS(req: Request) {
-  const allowedOrigin = resolveAllowedOrigin(req.headers.get("origin"));
+  const requestOrigin = req.headers.get("origin");
+  const allowedOrigin = resolveAllowedOrigin(requestOrigin);
+  // #region agent log
+  fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE8',location:'app/api/widget/session/route.ts:options-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] OPTIONS origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null},timestamp:Date.now()})}).catch(()=>{});
+  // #endregion
   if (!allowedOrigin) {
     return new NextResponse(null, { status: 403 });
   }
