@@ -157,12 +157,17 @@ const EmbedPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isOpen, setIsOpen] = useState(false);
+  const isOpenRef = useRef(false);
 
   const [messages, setMessages] = useState<EmbedChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
   const messagesScrollRef = useRef<HTMLDivElement>(null);
   const inFlightTurnKeyRef = useRef<string | null>(null);
   const trackCtaClick = (input: {
@@ -343,6 +348,7 @@ const EmbedPage = () => {
     const MAX_SCROLL_CONTRIB = 560;
 
     const measure = () => {
+      if (!isOpenRef.current) return;
       const el = messagesScrollRef.current;
       const raw = el ? el.scrollHeight : 320;
       const scrollPortion = Math.min(Math.max(raw, 200), MAX_SCROLL_CONTRIB);
@@ -351,6 +357,7 @@ const EmbedPage = () => {
         MAX_H
       );
       if (typeof window !== "undefined") {
+        if (!isOpenRef.current) return;
         window.parent?.postMessage(
           {
             type: "resize",

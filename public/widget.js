@@ -159,6 +159,7 @@
         var bodyScrollLocked = false;
         var scrollYBackup = 0;
         var ENABLE_MOBILE_SCROLL_LOCK = false;
+        var lastClosedAtMs = 0;
 
         /* ─── Responsive helpers ─── */
         function isMobile() {
@@ -434,10 +435,19 @@
           var state = msg.state;
 
           if (state === "closed") {
+            lastClosedAtMs = Date.now();
             // #region agent log
             fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS5',location:'public/widget.js:message-state-closed',message:'[ZedChat SCROLL DEBUG] state change closed',data:{msgState:msg.state||null,msgWidth:msg.width||null,msgHeight:msg.height||null,currentStateBefore:currentState,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
             // #endregion
             applyClosed();
+            return;
+          }
+
+          if (
+            state === "open" &&
+            currentState === "closed" &&
+            Date.now() - lastClosedAtMs < 400
+          ) {
             return;
           }
 
