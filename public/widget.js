@@ -299,12 +299,41 @@
         }
 
         function showIframe() {
+          s.position = "fixed";
           s.display = "block";
+          s.visibility = "visible";
+          s.clipPath = "";
+          s.webkitClipPath = "";
         }
 
         function hideIframe() {
+          if (isIOSSafari) {
+            parkIframe();
+            return;
+          }
           s.display = "none";
+          s.visibility = "hidden";
           s.pointerEvents = "none";
+        }
+
+        function parkIframe() {
+          s.position = "absolute";
+          s.inset = "auto";
+          s.top = "-10000px";
+          s.left = "-10000px";
+          s.right = "auto";
+          s.bottom = "auto";
+          s.width = "1px";
+          s.height = "1px";
+          s.borderRadius = "0";
+          s.boxShadow = "none";
+          s.opacity = "0";
+          s.pointerEvents = "none";
+          s.visibility = "hidden";
+          s.clipPath = "inset(50%)";
+          s.webkitClipPath = "inset(50%)";
+          s.transform = "none";
+          s.webkitTransform = "none";
         }
 
         function clearLauncherOpenTimer() {

@@ -995,7 +995,7 @@ const EmbedPage = () => {
       >
         <div className="relative w-full max-w-full">
           <div
-            className="relative rounded-2xl w-full max-w-full transition-all"
+            className="flex items-end gap-2 rounded-2xl w-full max-w-full p-2 transition-all"
             style={{
               border: "1px solid rgba(15,23,42,.08)",
               background: "linear-gradient(180deg,#ffffff,#fbfcff)",
@@ -1015,16 +1015,16 @@ const EmbedPage = () => {
                   : strings.selectSectionPlaceholder
               }
               className={cn(
-                "min-h-[50px] max-h-[140px] w-full max-w-full",
-                "px-4 pt-3 pb-2.5 pr-14",
+                "min-h-[46px] max-h-[140px] flex-1 w-full max-w-full",
+                "px-2.5 py-[11px]",
                 "text-zinc-900 placeholder:text-zinc-400",
-                "bg-transparent border-0 rounded-2xl resize-none",
+                "bg-transparent border-0 rounded-[18px] resize-none",
                 "focus-visible:ring-0 focus-visible:ring-offset-0",
                 "disabled:opacity-60 disabled:cursor-not-allowed"
               )}
               style={{
                 fontSize: "15px", // iOS zoom fix
-                lineHeight: "1.45",
+                lineHeight: "1.4",
                 overflowX: "hidden",
               }}
             />
@@ -1035,7 +1035,7 @@ const EmbedPage = () => {
               aria-label={strings.sendAriaLabel}
               disabled={!activeSection || !input.trim() || isTyping}
               className={cn(
-                "absolute right-2 bottom-2 h-9 w-9 rounded-full transition-all",
+                "h-9 w-9 shrink-0 self-end rounded-full transition-all",
                 !activeSection || !input.trim() || isTyping
                   ? "bg-zinc-100 text-zinc-400 cursor-not-allowed"
                   : "text-white hover:scale-[1.03] active:scale-[0.97]"
