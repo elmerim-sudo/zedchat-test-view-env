@@ -1015,8 +1015,8 @@ const EmbedPage = () => {
                   : strings.selectSectionPlaceholder
               }
               className={cn(
-                "min-h-[46px] max-h-[140px] flex-1 w-full max-w-full",
-                "px-2.5 py-[11px]",
+                "block min-h-[45px] max-h-[140px] flex-1 w-full max-w-full",
+                "px-2.5 py-3",
                 "text-zinc-900 placeholder:text-zinc-400",
                 "bg-transparent border-0 rounded-[18px] resize-none",
                 "focus-visible:ring-0 focus-visible:ring-offset-0",
@@ -1024,7 +1024,9 @@ const EmbedPage = () => {
               )}
               style={{
                 fontSize: "15px", // iOS zoom fix
-                lineHeight: "1.4",
+                lineHeight: "21px",
+                appearance: "none",
+                WebkitAppearance: "none",
                 overflowX: "hidden",
               }}
             />
