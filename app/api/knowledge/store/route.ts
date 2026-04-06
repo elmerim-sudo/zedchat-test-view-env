@@ -44,7 +44,8 @@ type OrgCtx = NonNullable<
 async function storeMultipartFile(
   formData: FormData,
   orgCtx: OrgCtx,
-  uploadType: "upload" | "pdf"
+  uploadType: "upload" | "pdf",
+  exposePdfDebugDetails: boolean
 ): Promise<NextResponse> {
   const file = formData.get("file") as File | null;
 
@@ -190,9 +191,27 @@ async function storeMultipartFile(
       // #endregion
       return storeErrorJson(mapped.status, mapped.message, {
         code: mapped.code,
-        details: devDetails(
-          parseErr instanceof Error ? parseErr.message : String(parseErr)
-        ),
+        details: exposePdfDebugDetails
+          ? JSON.stringify(
+              {
+                pdf_step: pdfStep,
+                error_name: parseErr instanceof Error ? parseErr.name : null,
+                error_message:
+                  parseErr instanceof Error ? parseErr.message : String(parseErr),
+                error_stack:
+                  parseErr instanceof Error
+                    ? String(parseErr.stack || "").slice(0, 4000)
+                    : null,
+                file_name: file.name,
+                file_type: file.type,
+                file_size: file.size,
+              },
+              null,
+              2
+            )
+          : devDetails(
+              parseErr instanceof Error ? parseErr.message : String(parseErr)
+            ),
       });
     } finally {
       if (parser) {
@@ -286,6 +305,9 @@ export async function POST(req: NextRequest) {
     }
 
     const contentType = req.headers.get("content-type") || "";
+    const exposePdfDebugDetails =
+      req.headers.get("x-pdf-debug") === "1" ||
+      req.nextUrl.searchParams.get("pdf_debug") === "1";
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
@@ -300,7 +322,12 @@ export async function POST(req: NextRequest) {
           }
         );
       }
-      return await storeMultipartFile(formData, orgCtx, rawType);
+      return await storeMultipartFile(
+        formData,
+        orgCtx,
+        rawType,
+        exposePdfDebugDetails
+      );
     }
 
     let body: Record<string, unknown>;
