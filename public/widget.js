@@ -199,6 +199,9 @@
            when chat is open — critical for iOS Safari
            ═══════════════════════════════════════════ */
         function lockBodyScroll() {
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS1',location:'public/widget.js:lockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] lockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',scrollY:window.scrollY||window.pageYOffset||0,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
           if (bodyOverflowBackup) return; /* already locked */
           scrollYBackup = window.scrollY || window.pageYOffset || 0;
           bodyOverflowBackup = document.body.style.overflow || "";
@@ -211,9 +214,15 @@
             document.body.style.left = "0";
             document.body.style.right = "0";
           }
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS1',location:'public/widget.js:lockBodyScroll:after',message:'[ZedChat SCROLL DEBUG] lockBodyScroll applied',data:{bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',scrollYBackup},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
         }
 
         function unlockBodyScroll() {
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',willReturnEarly:!bodyOverflowBackup&&!bodyPositionBackup,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
           if (!bodyOverflowBackup && !bodyPositionBackup) return;
           document.body.style.overflow = bodyOverflowBackup;
           document.body.style.position = bodyPositionBackup;
@@ -225,6 +234,9 @@
           }
           bodyOverflowBackup = "";
           bodyPositionBackup = "";
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:after',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll applied',data:{bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',scrollYBackup},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
         }
 
         /* ═══════════════════════════════════════════
@@ -233,6 +245,9 @@
 
         function applyClosed() {
           currentState = "closed";
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS3',location:'public/widget.js:applyClosed',message:'[ZedChat SCROLL DEBUG] applyClosed',data:{isMobile:isMobile(),bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||''},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
           s.transition = T_CLOSE;
 
           s.inset = "";
@@ -272,6 +287,9 @@
 
         function applyOpenMobile() {
           currentState = "open";
+          // #region agent log
+          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS4',location:'public/widget.js:applyOpenMobile',message:'[ZedChat SCROLL DEBUG] applyOpenMobile',data:{isMobile:isMobile(),bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||''},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
           s.transition = T_OPEN;
 
           lockBodyScroll();
@@ -335,12 +353,18 @@
                 : "open";
 
           if (state === "closed") {
+            // #region agent log
+            fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS5',location:'public/widget.js:message-state-closed',message:'[ZedChat SCROLL DEBUG] state change closed',data:{msgState:msg.state||null,msgWidth:msg.width||null,msgHeight:msg.height||null,currentStateBefore:currentState,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
+            // #endregion
             applyClosed();
             return;
           }
 
           /* ─── Mobile → fullscreen ─── */
           if (isMobile()) {
+            // #region agent log
+            fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS5',location:'public/widget.js:message-state-open-mobile',message:'[ZedChat SCROLL DEBUG] state change open',data:{msgState:msg.state||null,msgWidth:msg.width||null,msgHeight:msg.height||null,currentStateBefore:currentState,isMobile:true},timestamp:Date.now()})}).catch(()=>{});
+            // #endregion
             applyOpenMobile();
             return;
           }
