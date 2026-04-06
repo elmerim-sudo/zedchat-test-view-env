@@ -275,6 +275,11 @@
           s.opacity = "1";
           s.transform = "translateZ(0) scale(1)";
 
+          if (resizeTimer) {
+            cancelAnimationFrame(resizeTimer);
+            resizeTimer = null;
+          }
+
           /* Always release body scroll lock when closed. */
           unlockBodyScroll();
         }
@@ -333,6 +338,11 @@
           if (currentState !== "open") return;
           if (resizeTimer) cancelAnimationFrame(resizeTimer);
           resizeTimer = requestAnimationFrame(function () {
+            if (currentState !== "open") {
+              resizeTimer = null;
+              unlockBodyScroll();
+              return;
+            }
             if (isMobile()) applyOpenMobile();
             else applyOpenDesktop();
             resizeTimer = null;
