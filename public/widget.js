@@ -358,11 +358,25 @@
           var msg = event.data;
           if (msg.type !== "resize") return;
 
+          function numericPx(value) {
+            if (typeof value === "number" && isFinite(value)) return value;
+            var parsed = parseInt(String(value || "").trim(), 10);
+            return isNaN(parsed) ? null : parsed;
+          }
+
+          var msgWidthPx = numericPx(msg.width);
+          var msgHeightPx = numericPx(msg.height);
+          var closeLikeBySize =
+            msgWidthPx !== null &&
+            msgHeightPx !== null &&
+            msgWidthPx <= 80 &&
+            msgHeightPx <= 80;
+
           /* ─── Determine state ─── */
           var state =
             msg.state === "open" || msg.state === "closed"
               ? msg.state
-              : msg.width === "60px" && msg.height === "60px"
+              : closeLikeBySize
                 ? "closed"
                 : "open";
 
