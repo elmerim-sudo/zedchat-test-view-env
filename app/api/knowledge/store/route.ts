@@ -4,11 +4,8 @@ import {
   ensureOrganizationColumns,
   resolveActiveOrganizationContext,
 } from "@/lib/organization-context";
-import { mapPdfImportError } from "@/lib/map-pdf-import-error";
 import { summarizeMarkdown } from "@/lib/openAI";
-import { ensurePdfJsServerWorker } from "@/lib/pdfjs-server-worker";
 import { NextRequest, NextResponse } from "next/server";
-import { PDFParse } from "pdf-parse";
 
 /** Keep under model context limits when summarizing for storage. */
 const MAX_CHARS_FOR_SUMMARY = 120_000;
@@ -63,8 +60,15 @@ async function storeMultipartFile(
     String(file.type || "").toLowerCase().includes("pdf");
 
   if (isPdf) {
-    let parser: InstanceType<typeof PDFParse> | null = null;
+    let parser: { getText: () => Promise<any>; destroy: () => Promise<void> } | null = null;
     try {
+      const [{ PDFParse }, { ensurePdfJsServerWorker }] = await Promise.all([
+        import("pdf-parse"),
+        import("@/lib/pdfjs-server-worker"),
+      ]);
+      // #region agent log
+      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS1',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-success',message:'[KNOWLEDGE_STORE_DEBUG] pdf dynamic imports loaded',data:{uploadType,fileName:file.name,fileType:file.type,isPdf},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       ensurePdfJsServerWorker();
       const buffer = Buffer.from(await file.arrayBuffer());
       parser = new PDFParse({ data: buffer });
@@ -135,7 +139,20 @@ async function storeMultipartFile(
       );
     } catch (parseErr) {
       console.error("[knowledge/store] PDF parse failed", parseErr);
-      const mapped = mapPdfImportError(parseErr);
+      let mapped = {
+        status: 400,
+        message: "This PDF could not be parsed.",
+        code: "PDF_PARSE_FAILED",
+      };
+      try {
+        const { mapPdfImportError } = await import("@/lib/map-pdf-import-error");
+        mapped = mapPdfImportError(parseErr);
+      } catch {
+        // keep resilient with default mapping when mapper cannot be loaded
+      }
+      // #region agent log
+      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS2',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-failure',message:'[KNOWLEDGE_STORE_DEBUG] pdf branch failed',data:{uploadType,fileName:file.name,fileType:file.type,isPdf,errorMessage:parseErr instanceof Error ? parseErr.message : String(parseErr),mappedCode:mapped.code,mappedStatus:mapped.status},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       return storeErrorJson(mapped.status, mapped.message, {
         code: mapped.code,
         details: devDetails(
