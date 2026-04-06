@@ -77,39 +77,110 @@ async function storeMultipartFile(
           typeof window === "undefined" &&
           typeof (globalThis as any).DOMMatrix === "undefined"
         ) {
-          const { createRequire } = await import("node:module");
-          const nodeRequire = createRequire(import.meta.url);
-          const canvasPkg = String.fromCharCode(
-            64,
-            110,
-            97,
-            112,
-            105,
-            45,
-            114,
-            115,
-            47,
-            99,
-            97,
-            110,
-            118,
-            97,
-            115
-          );
-          const canvasMod = nodeRequire(canvasPkg);
-          (globalThis as any).DOMMatrix =
-            (globalThis as any).DOMMatrix ?? (canvasMod as any).DOMMatrix;
-          (globalThis as any).ImageData =
-            (globalThis as any).ImageData ?? (canvasMod as any).ImageData;
-          (globalThis as any).Path2D =
-            (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
+          try {
+            const { createRequire } = await import("node:module");
+            const nodeRequire = createRequire(import.meta.url);
+            const canvasPkg = String.fromCharCode(
+              64,
+              110,
+              97,
+              112,
+              105,
+              45,
+              114,
+              115,
+              47,
+              99,
+              97,
+              110,
+              118,
+              97,
+              115
+            );
+            const canvasMod = nodeRequire(canvasPkg);
+            (globalThis as any).DOMMatrix =
+              (globalThis as any).DOMMatrix ?? (canvasMod as any).DOMMatrix;
+            (globalThis as any).ImageData =
+              (globalThis as any).ImageData ?? (canvasMod as any).ImageData;
+            (globalThis as any).Path2D =
+              (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
+          } catch (polyfillErr) {
+            // #region agent log
+            fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD6',location:'app/api/knowledge/store/route.ts:dommatrix-canvas-polyfill-failed',message:'[PDF_PATH_DEBUG] canvas polyfill load failed, using js fallback',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
+            // #endregion
+          }
+
+          if (typeof (globalThis as any).DOMMatrix === "undefined") {
+            class DomMatrixFallback {
+              a = 1;
+              b = 0;
+              c = 0;
+              d = 1;
+              e = 0;
+              f = 0;
+              m11 = 1;
+              m12 = 0;
+              m13 = 0;
+              m14 = 0;
+              m21 = 0;
+              m22 = 1;
+              m23 = 0;
+              m24 = 0;
+              m31 = 0;
+              m32 = 0;
+              m33 = 1;
+              m34 = 0;
+              m41 = 0;
+              m42 = 0;
+              m43 = 0;
+              m44 = 1;
+              is2D = true;
+              isIdentity = true;
+              constructor(_init?: unknown) {}
+              multiplySelf() { return this; }
+              preMultiplySelf() { return this; }
+              translateSelf() { return this; }
+              scaleSelf() { return this; }
+              rotateSelf() { return this; }
+              rotateAxisAngleSelf() { return this; }
+              skewXSelf() { return this; }
+              skewYSelf() { return this; }
+              invertSelf() { return this; }
+              transformPoint<T>(point?: T) { return (point ?? ({} as T)); }
+              static fromMatrix() { return new DomMatrixFallback(); }
+            }
+            (globalThis as any).DOMMatrix = DomMatrixFallback as any;
+          }
+          if (typeof (globalThis as any).Path2D === "undefined") {
+            (globalThis as any).Path2D = class Path2DFallback {
+              addPath() {}
+            };
+          }
+          if (typeof (globalThis as any).ImageData === "undefined") {
+            (globalThis as any).ImageData = class ImageDataFallback {
+              data: Uint8ClampedArray;
+              width: number;
+              height: number;
+              constructor(arg0: number | Uint8ClampedArray, arg1: number, arg2?: number) {
+                if (typeof arg0 === "number") {
+                  this.width = arg0;
+                  this.height = arg1;
+                  this.data = new Uint8ClampedArray(this.width * this.height * 4);
+                } else {
+                  this.data = arg0;
+                  this.width = arg1;
+                  this.height = arg2 ?? 0;
+                }
+              }
+            };
+          }
         }
         // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-ok',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill check ok',data:{hasDOMMatrix:typeof (globalThis as any).DOMMatrix !== 'undefined',hasPath2D:typeof (globalThis as any).Path2D !== 'undefined',hasImageData:typeof (globalThis as any).ImageData !== 'undefined',fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
+        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-ready',message:'[PDF_PATH_DEBUG] DOM globals ready before pdf import',data:{hasDOMMatrix:typeof (globalThis as any).DOMMatrix !== 'undefined',hasPath2D:typeof (globalThis as any).Path2D !== 'undefined',hasImageData:typeof (globalThis as any).ImageData !== 'undefined',fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
         // #endregion
       } catch (polyfillErr) {
         // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-failed',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill failed',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
+        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-block-failed',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill block failed',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
         // #endregion
       }
 
