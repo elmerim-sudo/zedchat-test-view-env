@@ -189,7 +189,17 @@ async function storeMultipartFile(
       // #region agent log
       fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS2',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-failure',message:'[KNOWLEDGE_STORE_DEBUG] pdf branch failed',data:{uploadType,fileName:file.name,fileType:file.type,isPdf,errorMessage:parseErr instanceof Error ? parseErr.message : String(parseErr),mappedCode:mapped.code,mappedStatus:mapped.status},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
-      return storeErrorJson(mapped.status, mapped.message, {
+      const parseErrMessage =
+        parseErr instanceof Error ? parseErr.message : String(parseErr);
+      const debugSummary = `step=${pdfStep}; code=${mapped.code}; reason=${parseErrMessage
+        .replace(/\s+/g, " ")
+        .slice(0, 220)}`;
+      return storeErrorJson(
+        mapped.status,
+        exposePdfDebugDetails
+          ? `${mapped.message} (${debugSummary})`
+          : `${mapped.message} (${debugSummary})`,
+        {
         code: mapped.code,
         details: exposePdfDebugDetails
           ? JSON.stringify(
@@ -212,7 +222,8 @@ async function storeMultipartFile(
           : devDetails(
               parseErr instanceof Error ? parseErr.message : String(parseErr)
             ),
-      });
+        }
+      );
     } finally {
       if (parser) {
         try {
