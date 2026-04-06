@@ -148,6 +148,10 @@
         };
         var bodyOverflowBackup = "";
         var bodyPositionBackup = "";
+        var bodyTopBackup = "";
+        var bodyLeftBackup = "";
+        var bodyRightBackup = "";
+        var bodyScrollLocked = false;
         var scrollYBackup = 0;
 
         /* ─── Responsive helpers ─── */
@@ -202,10 +206,13 @@
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS1',location:'public/widget.js:lockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] lockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',scrollY:window.scrollY||window.pageYOffset||0,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
-          if (bodyOverflowBackup) return; /* already locked */
+          if (bodyScrollLocked) return; /* already locked */
           scrollYBackup = window.scrollY || window.pageYOffset || 0;
           bodyOverflowBackup = document.body.style.overflow || "";
           bodyPositionBackup = document.body.style.position || "";
+          bodyTopBackup = document.body.style.top || "";
+          bodyLeftBackup = document.body.style.left || "";
+          bodyRightBackup = document.body.style.right || "";
           document.body.style.overflow = "hidden";
           /* iOS Safari needs position fixed + top offset to truly lock */
           if (isIOS) {
@@ -214,6 +221,7 @@
             document.body.style.left = "0";
             document.body.style.right = "0";
           }
+          bodyScrollLocked = true;
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS1',location:'public/widget.js:lockBodyScroll:after',message:'[ZedChat SCROLL DEBUG] lockBodyScroll applied',data:{bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',scrollYBackup},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
@@ -223,17 +231,21 @@
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:before',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll',data:{currentState,bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',willReturnEarly:!bodyOverflowBackup&&!bodyPositionBackup,isIOS,isMobile:isMobile()},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
-          if (!bodyOverflowBackup && !bodyPositionBackup) return;
+          if (!bodyScrollLocked) return;
           document.body.style.overflow = bodyOverflowBackup;
           document.body.style.position = bodyPositionBackup;
           if (isIOS) {
-            document.body.style.top = "";
-            document.body.style.left = "";
-            document.body.style.right = "";
+            document.body.style.top = bodyTopBackup;
+            document.body.style.left = bodyLeftBackup;
+            document.body.style.right = bodyRightBackup;
             window.scrollTo(0, scrollYBackup);
           }
           bodyOverflowBackup = "";
           bodyPositionBackup = "";
+          bodyTopBackup = "";
+          bodyLeftBackup = "";
+          bodyRightBackup = "";
+          bodyScrollLocked = false;
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:after',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll applied',data:{bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',scrollYBackup},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
