@@ -105,9 +105,7 @@ async function storeMultipartFile(
             (globalThis as any).Path2D =
               (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
           } catch (polyfillErr) {
-            // #region agent log
-            fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD6',location:'app/api/knowledge/store/route.ts:dommatrix-canvas-polyfill-failed',message:'[PDF_PATH_DEBUG] canvas polyfill load failed, using js fallback',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
-            // #endregion
+            void polyfillErr;
           }
 
           if (typeof (globalThis as any).DOMMatrix === "undefined") {
@@ -175,46 +173,20 @@ async function storeMultipartFile(
             };
           }
         }
-        // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-ready',message:'[PDF_PATH_DEBUG] DOM globals ready before pdf import',data:{hasDOMMatrix:typeof (globalThis as any).DOMMatrix !== 'undefined',hasPath2D:typeof (globalThis as any).Path2D !== 'undefined',hasImageData:typeof (globalThis as any).ImageData !== 'undefined',fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
       } catch (polyfillErr) {
-        // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-block-failed',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill block failed',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
+        void polyfillErr;
       }
 
       const { PDFParse } = await import("pdf-parse");
       const { ensurePdfJsServerWorker } = await import("@/lib/pdfjs-server-worker");
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS1',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-success',message:'[KNOWLEDGE_STORE_DEBUG] pdf dynamic imports loaded',data:{uploadType,fileName:file.name,fileType:file.type,isPdf},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       pdfStep = "imports_loaded";
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD1',location:'app/api/knowledge/store/route.ts:before-ensure-worker',message:'[PDF_PATH_DEBUG] before ensurePdfJsServerWorker',data:{fileName:file.name,fileType:file.type,fileSize:file.size,uploadType},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       ensurePdfJsServerWorker();
       pdfStep = "worker_ok";
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD1',location:'app/api/knowledge/store/route.ts:after-ensure-worker',message:'[PDF_PATH_DEBUG] ensurePdfJsServerWorker ok',data:{fileName:file.name,fileType:file.type,fileSize:file.size,uploadType},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       const buffer = Buffer.from(await file.arrayBuffer());
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD2',location:'app/api/knowledge/store/route.ts:before-parser-ctor',message:'[PDF_PATH_DEBUG] before new PDFParse',data:{fileName:file.name,fileType:file.type,fileSize:file.size,bufferBytes:buffer.length},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       parser = new PDFParse({ data: buffer });
       pdfStep = "parser_ctor_ok";
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD2',location:'app/api/knowledge/store/route.ts:after-parser-ctor',message:'[PDF_PATH_DEBUG] PDFParse constructor ok',data:{fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD3',location:'app/api/knowledge/store/route.ts:before-get-text',message:'[PDF_PATH_DEBUG] before parser.getText',data:{fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       const parsedPdf = await parser.getText();
       pdfStep = "get_text_ok";
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD3',location:'app/api/knowledge/store/route.ts:after-get-text',message:'[PDF_PATH_DEBUG] parser.getText ok',data:{fileName:file.name,fileType:file.type,fileSize:file.size,textLen:String(parsedPdf?.text||'').length,pageCount:Number(parsedPdf?.total||parsedPdf?.pages?.length||0)},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       const pdfText = String(parsedPdf.text || "").trim();
       if (!pdfText) {
         return storeErrorJson(
@@ -282,9 +254,6 @@ async function storeMultipartFile(
       );
     } catch (parseErr) {
       console.error("[knowledge/store] PDF parse failed", parseErr);
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD4',location:'app/api/knowledge/store/route.ts:pdf-catch',message:'[PDF_PATH_DEBUG] pdf parse catch',data:{fileName:file.name,fileType:file.type,fileSize:file.size,pdfStep,errorName:parseErr instanceof Error ? parseErr.name : null,errorMessage:parseErr instanceof Error ? parseErr.message : String(parseErr),errorStack:parseErr instanceof Error ? String(parseErr.stack || '').slice(0,4000) : null},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       let mapped = {
         status: 400,
         message: "This PDF could not be parsed.",
@@ -296,9 +265,6 @@ async function storeMultipartFile(
       } catch {
         // keep resilient with default mapping when mapper cannot be loaded
       }
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS2',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-failure',message:'[KNOWLEDGE_STORE_DEBUG] pdf branch failed',data:{uploadType,fileName:file.name,fileType:file.type,isPdf,errorMessage:parseErr instanceof Error ? parseErr.message : String(parseErr),mappedCode:mapped.code,mappedStatus:mapped.status},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       const parseErrMessage =
         parseErr instanceof Error ? parseErr.message : String(parseErr);
       const debugSummary = `step=${pdfStep}; code=${mapped.code}; reason=${parseErrMessage
@@ -339,14 +305,8 @@ async function storeMultipartFile(
         try {
           await parser.destroy();
           pdfStep = "destroy_ok";
-          // #region agent log
-          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD5',location:'app/api/knowledge/store/route.ts:destroy-ok',message:'[PDF_PATH_DEBUG] parser.destroy ok',data:{fileName:file.name,fileType:file.type,fileSize:file.size,pdfStep},timestamp:Date.now()})}).catch(()=>{});
-          // #endregion
         } catch {
           pdfStep = "destroy_failed";
-          // #region agent log
-          fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD5',location:'app/api/knowledge/store/route.ts:destroy-failed',message:'[PDF_PATH_DEBUG] parser.destroy failed',data:{fileName:file.name,fileType:file.type,fileSize:file.size,pdfStep},timestamp:Date.now()})}).catch(()=>{});
-          // #endregion
         }
       }
     }
