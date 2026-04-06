@@ -263,13 +263,15 @@
           s.opacity = "1";
           s.transform = "translateZ(0) scale(1)";
 
-          /* Unlock body scroll on mobile close */
-          if (isMobile()) unlockBodyScroll();
+          /* Always release body scroll lock when closed. */
+          unlockBodyScroll();
         }
 
         function applyOpenDesktop() {
           currentState = "open";
           s.transition = T_OPEN;
+          /* Ensure no stale mobile lock remains after viewport/race transitions. */
+          unlockBodyScroll();
 
           s.inset = "";
           s.top = "";
@@ -370,6 +372,7 @@
           }
 
           /* ─── Desktop → use dimensions from embed ─── */
+          unlockBodyScroll();
           currentState = "open";
           s.transition = T_OPEN;
 
