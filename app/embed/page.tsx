@@ -242,28 +242,55 @@ const EmbedPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const toggleOpen = () => {
-    const newState = !isOpen;
-    setIsOpen(newState);
+  const setOpenState = (
+    nextState: boolean,
+    intent: ResizePayload["intent"] = "toggle"
+  ) => {
+    isOpenRef.current = nextState;
+    setIsOpen(nextState);
 
-    if (newState) {
+    if (nextState) {
       postResize({
         width: "380px",
         height: "520px",
         borderRadius: "16px",
         state: "open",
-        intent: "toggle",
+        intent,
       });
-    } else {
-      postResize({
-        width: "60px",
-        height: "60px",
-        borderRadius: "30px",
-        state: "closed",
-        intent: "toggle",
-      });
+      return;
     }
+
+    postResize({
+      width: "60px",
+      height: "60px",
+      borderRadius: "30px",
+      state: "closed",
+      intent,
+    });
   };
+
+  const toggleOpen = () => {
+    setOpenState(!isOpenRef.current, "toggle");
+  };
+
+  useEffect(() => {
+    const onHostMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent) return;
+      const data = event.data;
+      if (!data || data.type !== "zedchat-host-command") return;
+
+      if (data.command === "open" && !isOpenRef.current) {
+        setOpenState(true, "toggle");
+      }
+
+      if (data.command === "close" && isOpenRef.current) {
+        setOpenState(false, "toggle");
+      }
+    };
+
+    window.addEventListener("message", onHostMessage);
+    return () => window.removeEventListener("message", onHostMessage);
+  }, []);
 
   /* ======================================================
      FETCH CONFIG

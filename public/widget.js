@@ -60,6 +60,14 @@
            IFRAME SETUP
            ═══════════════════════════════════════════ */
         var iframe = document.createElement("iframe");
+        iframe.addEventListener("load", function () {
+          iframeReady = true;
+          if (!pendingLauncherOpen) return;
+          pendingLauncherOpen = false;
+          hideLauncher();
+          s.pointerEvents = "auto";
+          sendHostCommand("open");
+        });
         iframe.src =
           baseUrl +
           "/embed?token=" +
@@ -74,6 +82,10 @@
         iframe.setAttribute("allow", "clipboard-write");
         iframe.setAttribute("role", "dialog");
         iframe.setAttribute("aria-label", "Chat");
+
+        var launcherButton = document.createElement("button");
+        launcherButton.type = "button";
+        launcherButton.setAttribute("aria-label", "Open chat");
 
         /* ─── Base styles ─── */
         var s = iframe.style;
@@ -100,6 +112,26 @@
         /* iOS-specific: prevent tap highlight and zoom */
         s.webkitTapHighlightColor = "transparent";
 
+        var launcherStyle = launcherButton.style;
+        launcherStyle.position = "fixed";
+        launcherStyle.right = "16px";
+        launcherStyle.bottom = "16px";
+        launcherStyle.width = "60px";
+        launcherStyle.height = "60px";
+        launcherStyle.margin = "0";
+        launcherStyle.padding = "0";
+        launcherStyle.border = "0";
+        launcherStyle.borderRadius = "50%";
+        launcherStyle.background = "transparent";
+        launcherStyle.display = "none";
+        launcherStyle.pointerEvents = "none";
+        launcherStyle.cursor = "pointer";
+        launcherStyle.zIndex = "2147483647";
+        launcherStyle.appearance = "none";
+        launcherStyle.webkitAppearance = "none";
+        launcherStyle.outline = "none";
+        launcherStyle.webkitTapHighlightColor = "transparent";
+
         /* ─── Premium transitions ─── */
         var EASE_OUT = "cubic-bezier(.22, 1, .36, 1)";
         var EASE_IN = "cubic-bezier(.55, 0, 1, .45)";
@@ -123,6 +155,7 @@
         }
 
         document.body.appendChild(iframe);
+        document.body.appendChild(launcherButton);
 
         /* ═══════════════════════════════════════════
            ENTRANCE ANIMATION — premium bubble pop
@@ -167,6 +200,8 @@
         var scrollYBackup = 0;
         var lastClosedAtMs = 0;
         var safariHitboxRefreshTimer = null;
+        var iframeReady = false;
+        var pendingLauncherOpen = false;
 
         /* ─── Responsive helpers ─── */
         function isMobile() {
@@ -244,6 +279,38 @@
           document.documentElement.style.right = htmlRightBackup;
         }
 
+        function showLauncher() {
+          launcherStyle.display = "block";
+          launcherStyle.pointerEvents = "auto";
+        }
+
+        function hideLauncher() {
+          launcherStyle.display = "none";
+          launcherStyle.pointerEvents = "none";
+        }
+
+        function sendHostCommand(command) {
+          if (!iframeReady || !iframe.contentWindow) {
+            if (command === "open") pendingLauncherOpen = true;
+            return;
+          }
+          iframe.contentWindow.postMessage(
+            { type: "zedchat-host-command", command: command },
+            "*"
+          );
+        }
+
+        function openFromLauncher() {
+          if (currentState !== "closed") return;
+          if (!iframeReady || !iframe.contentWindow) {
+            pendingLauncherOpen = true;
+            return;
+          }
+          hideLauncher();
+          s.pointerEvents = "auto";
+          sendHostCommand("open");
+        }
+
         function scheduleSafariHitboxRefresh(delayMs) {
           if (!isIOS) return;
           if (safariHitboxRefreshTimer) clearTimeout(safariHitboxRefreshTimer);
@@ -270,32 +337,9 @@
         }
 
         function lockBodyScroll() {
-          if (bodyScrollLocked) return; /* already locked */
-          scrollYBackup = window.scrollY || window.pageYOffset || 0;
-          bodyOverflowBackup = document.body.style.overflow || "";
-          bodyPositionBackup = document.body.style.position || "";
-          bodyTopBackup = document.body.style.top || "";
-          bodyLeftBackup = document.body.style.left || "";
-          bodyRightBackup = document.body.style.right || "";
-          htmlOverflowBackup = document.documentElement.style.overflow || "";
-          htmlPositionBackup = document.documentElement.style.position || "";
-          htmlTopBackup = document.documentElement.style.top || "";
-          htmlLeftBackup = document.documentElement.style.left || "";
-          htmlRightBackup = document.documentElement.style.right || "";
-          document.body.style.overflow = "hidden";
-          document.documentElement.style.overflow = "hidden";
-          /* iOS Safari needs position fixed + top offset to truly lock */
-          if (isIOS) {
-            document.body.style.position = "fixed";
-            document.body.style.top = -scrollYBackup + "px";
-            document.body.style.left = "0";
-            document.body.style.right = "0";
-            document.documentElement.style.position = "fixed";
-            document.documentElement.style.top = -scrollYBackup + "px";
-            document.documentElement.style.left = "0";
-            document.documentElement.style.right = "0";
-          }
-          bodyScrollLocked = true;
+          /* Fullscreen iframe already traps interaction; mutating the host page's
+             scroll state causes more mobile issues than it solves. */
+          resetScrollLockState();
         }
 
         function unlockBodyScroll() {
@@ -329,6 +373,7 @@
           s.opacity = "1";
           s.transform = scaleTransform(1);
           s.webkitTransform = scaleTransform(1);
+          s.pointerEvents = "none";
 
           if (resizeTimer) {
             cancelAnimationFrame(resizeTimer);
@@ -337,6 +382,7 @@
 
           /* Always release body scroll lock when closed. */
           unlockBodyScroll();
+          showLauncher();
           scheduleSafariHitboxRefresh(340);
         }
 
@@ -359,6 +405,8 @@
           s.opacity = "1";
           s.transform = scaleTransform(1);
           s.webkitTransform = scaleTransform(1);
+          s.pointerEvents = "auto";
+          hideLauncher();
         }
 
         function applyOpenMobile() {
@@ -385,6 +433,8 @@
           s.opacity = "1";
           s.transform = scaleTransform(1);
           s.webkitTransform = scaleTransform(1);
+          s.pointerEvents = "auto";
+          hideLauncher();
           scheduleSafariHitboxRefresh(440);
         }
 
@@ -472,6 +522,16 @@
           s.opacity = "1";
           s.transform = scaleTransform(1);
           s.webkitTransform = scaleTransform(1);
+          s.pointerEvents = "auto";
+          hideLauncher();
+        });
+
+        launcherButton.addEventListener("click", function (event) {
+          if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          openFromLauncher();
         });
 
         /* ═══════════════════════════════════════════
