@@ -353,7 +353,7 @@
            ═══════════════════════════════════════════ */
         window.addEventListener("message", function (event) {
           if (!event || !event.data) return;
-          if (event.origin && event.origin !== baseUrl) return;
+          if (!iframe.contentWindow || event.source !== iframe.contentWindow) return;
 
           var msg = event.data;
           if (msg.type !== "resize") return;
