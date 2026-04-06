@@ -27,6 +27,13 @@ function resolveAllowedOrigin(originHeader: string | null): string | null {
   return allow.has(origin) ? origin : null;
 }
 
+function resolveEmbedCorsOrigin(originHeader: string | null): string {
+  const allowed = resolveAllowedOrigin(originHeader);
+  if (allowed) return allowed;
+  const origin = String(originHeader || "").trim();
+  return origin || "*";
+}
+
 export async function POST(req: Request) {
   try {
     const requestOrigin = req.headers.get("origin");
@@ -87,17 +94,18 @@ export async function POST(req: Request) {
       .sign(secret);
 
     const response = NextResponse.json({ token });
-    const allowedOrigin = resolveAllowedOrigin(requestOrigin);
+    const corsOrigin = resolveEmbedCorsOrigin(requestOrigin);
     console.info("[ZEDCHAT_WIDGET_DEBUG] session_post_origin", {
       requestOrigin,
-      allowedOrigin: allowedOrigin || null,
+      allowedOrigin: resolveAllowedOrigin(requestOrigin) || null,
+      corsOrigin,
       widgetId: widget_id,
     });
     // #region agent log
-    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE7',location:'app/api/widget/session/route.ts:post-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] POST origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null,widgetId:widget_id},timestamp:Date.now()})}).catch(()=>{});
+    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE7',location:'app/api/widget/session/route.ts:post-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] POST origin resolution',data:{requestOrigin,allowedOrigin:resolveAllowedOrigin(requestOrigin)||null,corsOrigin,widgetId:widget_id},timestamp:Date.now()})}).catch(()=>{});
     // #endregion
-    if (allowedOrigin) {
-      response.headers.set("Access-Control-Allow-Origin", allowedOrigin);
+    response.headers.set("Access-Control-Allow-Origin", corsOrigin);
+    if (corsOrigin !== "*") {
       response.headers.set("Vary", "Origin");
     }
     return response;
@@ -113,26 +121,22 @@ export async function POST(req: Request) {
 export async function OPTIONS(req: Request) {
   const requestOrigin = req.headers.get("origin");
   const allowedOrigin = resolveAllowedOrigin(requestOrigin);
+  const corsOrigin = resolveEmbedCorsOrigin(requestOrigin);
   console.info("[ZEDCHAT_WIDGET_DEBUG] session_options_origin", {
     requestOrigin,
     allowedOrigin: allowedOrigin || null,
+    corsOrigin,
   });
   // #region agent log
-  fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE8',location:'app/api/widget/session/route.ts:options-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] OPTIONS origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null},timestamp:Date.now()})}).catch(()=>{});
+  fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE8',location:'app/api/widget/session/route.ts:options-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] OPTIONS origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null,corsOrigin},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
-  if (!allowedOrigin) {
-    console.warn("[ZEDCHAT_WIDGET_DEBUG] session_options_blocked_origin", {
-      requestOrigin,
-    });
-    return new NextResponse(null, { status: 403 });
-  }
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Origin": allowedOrigin,
+      "Access-Control-Allow-Origin": corsOrigin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      Vary: "Origin",
+      ...(corsOrigin !== "*" ? { Vary: "Origin" } : {}),
     },
   });
 }

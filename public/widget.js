@@ -8,6 +8,12 @@
   "use strict";
   try {
     var script = document.currentScript;
+    if (!script) {
+      var candidates = document.querySelectorAll(
+        'script[src*="/widget.js"][data-id],script[src*="/widget.js"][data-widget-id]'
+      );
+      script = candidates.length ? candidates[candidates.length - 1] : null;
+    }
     console.debug("[ZedChat] currentScript", script ? "found" : "not found");
     // #region agent log
     fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE1',location:'public/widget.js:current-script',message:'[ZEDCHAT_WIDGET_DEBUG] currentScript availability',data:{hasCurrentScript:!!script},timestamp:Date.now()})}).catch(()=>{});
