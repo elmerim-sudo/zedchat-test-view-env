@@ -307,6 +307,28 @@
 
           /* Always release body scroll lock when closed. */
           unlockBodyScroll();
+          /* Failsafe: hard-reset any stale scroll locks after close. */
+          document.body.style.overflow = bodyOverflowBackup;
+          document.body.style.position = bodyPositionBackup;
+          document.body.style.top = bodyTopBackup;
+          document.body.style.left = bodyLeftBackup;
+          document.body.style.right = bodyRightBackup;
+          document.documentElement.style.overflow = htmlOverflowBackup;
+          document.documentElement.style.position = htmlPositionBackup;
+          document.documentElement.style.top = htmlTopBackup;
+          document.documentElement.style.left = htmlLeftBackup;
+          document.documentElement.style.right = htmlRightBackup;
+          bodyOverflowBackup = "";
+          bodyPositionBackup = "";
+          bodyTopBackup = "";
+          bodyLeftBackup = "";
+          bodyRightBackup = "";
+          htmlOverflowBackup = "";
+          htmlPositionBackup = "";
+          htmlTopBackup = "";
+          htmlLeftBackup = "";
+          htmlRightBackup = "";
+          bodyScrollLocked = false;
         }
 
         function applyOpenDesktop() {
