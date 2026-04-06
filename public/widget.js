@@ -60,14 +60,6 @@
            IFRAME SETUP
            ═══════════════════════════════════════════ */
         var iframe = document.createElement("iframe");
-        iframe.addEventListener("load", function () {
-          iframeReady = true;
-          if (!pendingLauncherOpen) return;
-          pendingLauncherOpen = false;
-          hideLauncher();
-          s.pointerEvents = "auto";
-          sendHostCommand("open");
-        });
         iframe.src =
           baseUrl +
           "/embed?token=" +
@@ -86,6 +78,10 @@
         var launcherButton = document.createElement("button");
         launcherButton.type = "button";
         launcherButton.setAttribute("aria-label", "Open chat");
+        launcherButton.innerHTML =
+          '<svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+          '<path d="M12 3C6.477 3 2 6.91 2 11.734c0 2.05.81 3.935 2.165 5.448-.122 1.121-.525 2.46-1.43 3.624a.75.75 0 0 0 .827 1.182c2.058-.536 3.517-1.452 4.434-2.194A11.6 11.6 0 0 0 12 20.47c5.523 0 10-3.91 10-8.735C22 6.91 17.523 3 12 3Z" fill="currentColor"/>' +
+          '</svg>';
 
         /* ─── Base styles ─── */
         var s = iframe.style;
@@ -122,7 +118,10 @@
         launcherStyle.padding = "0";
         launcherStyle.border = "0";
         launcherStyle.borderRadius = "50%";
-        launcherStyle.background = "transparent";
+        launcherStyle.background =
+          "linear-gradient(135deg, rgb(79, 57, 246), rgb(122, 90, 248))";
+        launcherStyle.boxShadow =
+          "0 14px 28px rgba(79,57,246,0.28), 0 8px 20px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.28)";
         launcherStyle.display = "none";
         launcherStyle.pointerEvents = "none";
         launcherStyle.cursor = "pointer";
@@ -130,7 +129,17 @@
         launcherStyle.appearance = "none";
         launcherStyle.webkitAppearance = "none";
         launcherStyle.outline = "none";
+        launcherStyle.color = "#ffffff";
+        launcherStyle.alignItems = "center";
+        launcherStyle.justifyContent = "center";
         launcherStyle.webkitTapHighlightColor = "transparent";
+        launcherButton.onclick = function (event) {
+          if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          openFromLauncher();
+        };
 
         /* ─── Premium transitions ─── */
         var EASE_OUT = "cubic-bezier(.22, 1, .36, 1)";
@@ -199,10 +208,10 @@
         var bodyScrollLocked = false;
         var scrollYBackup = 0;
         var lastClosedAtMs = 0;
-        var safariHitboxRefreshTimer = null;
-        var iframeReady = false;
+        var lastClosedIntent = "";
         var pendingLauncherOpen = false;
-
+        var launcherOpenTimer = null;
+        var launcherOpenRetryTimer = null;
         /* ─── Responsive helpers ─── */
         function isMobile() {
           return window.matchMedia("(max-width: 639px)").matches;
@@ -280,7 +289,7 @@
         }
 
         function showLauncher() {
-          launcherStyle.display = "block";
+          launcherStyle.display = "flex";
           launcherStyle.pointerEvents = "auto";
         }
 
@@ -289,11 +298,60 @@
           launcherStyle.pointerEvents = "none";
         }
 
+        function showIframe() {
+          s.display = "block";
+        }
+
+        function hideIframe() {
+          s.display = "none";
+          s.pointerEvents = "none";
+        }
+
+        function clearLauncherOpenTimer() {
+          if (!launcherOpenTimer) return;
+          clearTimeout(launcherOpenTimer);
+          launcherOpenTimer = null;
+        }
+
+        function clearLauncherOpenRetryTimer() {
+          if (!launcherOpenRetryTimer) return;
+          clearInterval(launcherOpenRetryTimer);
+          launcherOpenRetryTimer = null;
+        }
+
+        function startLauncherOpenTimer() {
+          clearLauncherOpenTimer();
+          launcherOpenTimer = setTimeout(function () {
+            launcherOpenTimer = null;
+            if (!pendingLauncherOpen || currentState !== "closed") return;
+            pendingLauncherOpen = false;
+            hideIframe();
+            showLauncher();
+          }, 4000);
+        }
+
+        function startLauncherOpenRetryTimer() {
+          if (launcherOpenRetryTimer) return;
+          launcherOpenRetryTimer = setInterval(function () {
+            if (!pendingLauncherOpen || currentState !== "closed") {
+              clearLauncherOpenRetryTimer();
+              return;
+            }
+            sendHostCommand("open");
+          }, 150);
+        }
+
+        function flushPendingLauncherOpen() {
+          if (!pendingLauncherOpen || !iframe.contentWindow) return;
+          showIframe();
+          hideLauncher();
+          s.pointerEvents = "auto";
+          sendHostCommand("open");
+          startLauncherOpenRetryTimer();
+        }
+
         function sendHostCommand(command) {
-          if (!iframeReady || !iframe.contentWindow) {
-            if (command === "open") pendingLauncherOpen = true;
-            return;
-          }
+          if (!iframe.contentWindow) return;
           iframe.contentWindow.postMessage(
             { type: "zedchat-host-command", command: command },
             "*"
@@ -301,39 +359,13 @@
         }
 
         function openFromLauncher() {
-          if (currentState !== "closed") return;
-          if (!iframeReady || !iframe.contentWindow) {
-            pendingLauncherOpen = true;
-            return;
-          }
+          if (currentState === "open") return;
+          pendingLauncherOpen = true;
+          startLauncherOpenTimer();
+          showIframe();
           hideLauncher();
           s.pointerEvents = "auto";
-          sendHostCommand("open");
-        }
-
-        function scheduleSafariHitboxRefresh(delayMs) {
-          if (!isIOS) return;
-          if (safariHitboxRefreshTimer) clearTimeout(safariHitboxRefreshTimer);
-          safariHitboxRefreshTimer = setTimeout(function () {
-            var prevTransition = s.transition;
-            var prevTop = s.top;
-            var prevBottom = s.bottom;
-            var topNum = parseInt(prevTop, 10);
-            var bottomNum = parseInt(prevBottom, 10);
-            safariHitboxRefreshTimer = null;
-            s.transition = "none";
-            if (currentState === "closed" && !isNaN(bottomNum)) {
-              s.bottom = bottomNum + 1 + "px";
-              void iframe.offsetHeight;
-              s.bottom = prevBottom;
-            } else if (!isNaN(topNum)) {
-              s.top = topNum + 1 + "px";
-              void iframe.offsetHeight;
-              s.top = prevTop;
-            }
-            void iframe.offsetHeight;
-            s.transition = prevTransition;
-          }, delayMs);
+          flushPendingLauncherOpen();
         }
 
         function lockBodyScroll() {
@@ -358,6 +390,9 @@
 
         function applyClosed() {
           currentState = "closed";
+          pendingLauncherOpen = false;
+          clearLauncherOpenTimer();
+          clearLauncherOpenRetryTimer();
           s.transition = T_CLOSE;
 
           s.inset = "";
@@ -382,12 +417,13 @@
 
           /* Always release body scroll lock when closed. */
           unlockBodyScroll();
+          hideIframe();
           showLauncher();
-          scheduleSafariHitboxRefresh(340);
         }
 
         function applyOpenDesktop() {
           currentState = "open";
+          showIframe();
           s.transition = T_OPEN;
           /* Ensure no stale mobile lock remains after viewport/race transitions. */
           unlockBodyScroll();
@@ -411,6 +447,7 @@
 
         function applyOpenMobile() {
           currentState = "open";
+          showIframe();
           s.transition = T_OPEN;
 
           lockBodyScroll();
@@ -435,7 +472,6 @@
           s.webkitTransform = scaleTransform(1);
           s.pointerEvents = "auto";
           hideLauncher();
-          scheduleSafariHitboxRefresh(440);
         }
 
         /* ─── Debounced reapply for resize events ─── */
@@ -476,8 +512,14 @@
           if (msg.state !== "open" && msg.state !== "closed") return;
           var state = msg.state;
 
+          if (msg.intent === "init" && pendingLauncherOpen) {
+            flushPendingLauncherOpen();
+            return;
+          }
+
           if (state === "closed") {
             lastClosedAtMs = Date.now();
+            lastClosedIntent = msg.intent || "";
             applyClosed();
             return;
           }
@@ -485,6 +527,7 @@
           if (
             state === "open" &&
             currentState === "closed" &&
+            lastClosedIntent !== "init" &&
             Date.now() - lastClosedAtMs < 400
           ) {
             return;
@@ -496,11 +539,17 @@
 
           /* ─── Mobile → fullscreen ─── */
           if (isMobile()) {
+            pendingLauncherOpen = false;
+            clearLauncherOpenTimer();
+            clearLauncherOpenRetryTimer();
             applyOpenMobile();
             return;
           }
 
           /* ─── Desktop → use dimensions from embed ─── */
+          pendingLauncherOpen = false;
+          clearLauncherOpenTimer();
+          clearLauncherOpenRetryTimer();
           unlockBodyScroll();
           currentState = "open";
           s.transition = T_OPEN;
@@ -524,14 +573,6 @@
           s.webkitTransform = scaleTransform(1);
           s.pointerEvents = "auto";
           hideLauncher();
-        });
-
-        launcherButton.addEventListener("click", function (event) {
-          if (event) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-          openFromLauncher();
         });
 
         /* ═══════════════════════════════════════════
