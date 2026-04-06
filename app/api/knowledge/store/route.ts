@@ -73,11 +73,36 @@ async function storeMultipartFile(
       | "destroy_failed" = "start";
     try {
       try {
-        if (typeof window === "undefined" && typeof (globalThis as any).DOMMatrix === "undefined") {
-          const canvasMod = await import("@napi-rs/canvas");
-          (globalThis as any).DOMMatrix = (globalThis as any).DOMMatrix ?? (canvasMod as any).DOMMatrix;
-          (globalThis as any).ImageData = (globalThis as any).ImageData ?? (canvasMod as any).ImageData;
-          (globalThis as any).Path2D = (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
+        if (
+          typeof window === "undefined" &&
+          typeof (globalThis as any).DOMMatrix === "undefined"
+        ) {
+          const { createRequire } = await import("node:module");
+          const nodeRequire = createRequire(import.meta.url);
+          const canvasPkg = String.fromCharCode(
+            64,
+            110,
+            97,
+            112,
+            105,
+            45,
+            114,
+            115,
+            47,
+            99,
+            97,
+            110,
+            118,
+            97,
+            115
+          );
+          const canvasMod = nodeRequire(canvasPkg);
+          (globalThis as any).DOMMatrix =
+            (globalThis as any).DOMMatrix ?? (canvasMod as any).DOMMatrix;
+          (globalThis as any).ImageData =
+            (globalThis as any).ImageData ?? (canvasMod as any).ImageData;
+          (globalThis as any).Path2D =
+            (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
         }
         // #region agent log
         fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-ok',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill check ok',data:{hasDOMMatrix:typeof (globalThis as any).DOMMatrix !== 'undefined',hasPath2D:typeof (globalThis as any).Path2D !== 'undefined',hasImageData:typeof (globalThis as any).ImageData !== 'undefined',fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
