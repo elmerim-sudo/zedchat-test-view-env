@@ -72,10 +72,24 @@ async function storeMultipartFile(
       | "destroy_ok"
       | "destroy_failed" = "start";
     try {
-      const [{ PDFParse }, { ensurePdfJsServerWorker }] = await Promise.all([
-        import("pdf-parse"),
-        import("@/lib/pdfjs-server-worker"),
-      ]);
+      try {
+        if (typeof window === "undefined" && typeof (globalThis as any).DOMMatrix === "undefined") {
+          const canvasMod = await import("@napi-rs/canvas");
+          (globalThis as any).DOMMatrix = (globalThis as any).DOMMatrix ?? (canvasMod as any).DOMMatrix;
+          (globalThis as any).ImageData = (globalThis as any).ImageData ?? (canvasMod as any).ImageData;
+          (globalThis as any).Path2D = (globalThis as any).Path2D ?? (canvasMod as any).Path2D;
+        }
+        // #region agent log
+        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-ok',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill check ok',data:{hasDOMMatrix:typeof (globalThis as any).DOMMatrix !== 'undefined',hasPath2D:typeof (globalThis as any).Path2D !== 'undefined',hasImageData:typeof (globalThis as any).ImageData !== 'undefined',fileName:file.name,fileType:file.type,fileSize:file.size},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
+      } catch (polyfillErr) {
+        // #region agent log
+        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'pdf-path-debug',hypothesisId:'PD0',location:'app/api/knowledge/store/route.ts:dommatrix-polyfill-failed',message:'[PDF_PATH_DEBUG] DOMMatrix polyfill failed',data:{fileName:file.name,fileType:file.type,fileSize:file.size,errorName:polyfillErr instanceof Error ? polyfillErr.name : null,errorMessage:polyfillErr instanceof Error ? polyfillErr.message : String(polyfillErr)},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
+      }
+
+      const { PDFParse } = await import("pdf-parse");
+      const { ensurePdfJsServerWorker } = await import("@/lib/pdfjs-server-worker");
       // #region agent log
       fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'knowledge-store-pdf-import',hypothesisId:'KS1',location:'app/api/knowledge/store/route.ts:pdf-dynamic-import-success',message:'[KNOWLEDGE_STORE_DEBUG] pdf dynamic imports loaded',data:{uploadType,fileName:file.name,fileType:file.type,isPdf},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
