@@ -95,15 +95,6 @@ export async function POST(req: Request) {
 
     const response = NextResponse.json({ token });
     const corsOrigin = resolveEmbedCorsOrigin(requestOrigin);
-    console.info("[ZEDCHAT_WIDGET_DEBUG] session_post_origin", {
-      requestOrigin,
-      allowedOrigin: resolveAllowedOrigin(requestOrigin) || null,
-      corsOrigin,
-      widgetId: widget_id,
-    });
-    // #region agent log
-    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE7',location:'app/api/widget/session/route.ts:post-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] POST origin resolution',data:{requestOrigin,allowedOrigin:resolveAllowedOrigin(requestOrigin)||null,corsOrigin,widgetId:widget_id},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     response.headers.set("Access-Control-Allow-Origin", corsOrigin);
     if (corsOrigin !== "*") {
       response.headers.set("Vary", "Origin");
@@ -120,16 +111,7 @@ export async function POST(req: Request) {
 
 export async function OPTIONS(req: Request) {
   const requestOrigin = req.headers.get("origin");
-  const allowedOrigin = resolveAllowedOrigin(requestOrigin);
   const corsOrigin = resolveEmbedCorsOrigin(requestOrigin);
-  console.info("[ZEDCHAT_WIDGET_DEBUG] session_options_origin", {
-    requestOrigin,
-    allowedOrigin: allowedOrigin || null,
-    corsOrigin,
-  });
-  // #region agent log
-  fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE8',location:'app/api/widget/session/route.ts:options-origin-check',message:'[ZEDCHAT_WIDGET_DEBUG] OPTIONS origin resolution',data:{requestOrigin,allowedOrigin:allowedOrigin||null,corsOrigin},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return new NextResponse(null, {
     status: 204,
     headers: {

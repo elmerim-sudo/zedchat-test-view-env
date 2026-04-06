@@ -14,22 +14,14 @@
       );
       script = candidates.length ? candidates[candidates.length - 1] : null;
     }
-    console.debug("[ZedChat] currentScript", script ? "found" : "not found");
-    // #region agent log
-    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE1',location:'public/widget.js:current-script',message:'[ZEDCHAT_WIDGET_DEBUG] currentScript availability',data:{hasCurrentScript:!!script},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (!script) return;
 
     var widgetId =
       script.getAttribute("data-widget-id") || script.getAttribute("data-id");
     if (!widgetId) {
       console.error("[ZedChat] Missing data-id");
-      // #region agent log
-      fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE2',location:'public/widget.js:missing-widget-id',message:'[ZEDCHAT_WIDGET_DEBUG] missing widget id',data:{dataId:script.getAttribute("data-id"),dataWidgetId:script.getAttribute("data-widget-id")},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       return;
     }
-    console.debug("[ZedChat] widget id resolved", widgetId);
 
     var baseUrl = new URL(script.src).origin;
     var widgetLang =
@@ -40,10 +32,6 @@
     if (window.__zedchat_loaded) return;
     window.__zedchat_loaded = true;
 
-    console.debug("[ZedChat] session request started");
-    // #region agent log
-    fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE3',location:'public/widget.js:session-start',message:'[ZEDCHAT_WIDGET_DEBUG] session request started',data:{widgetId,baseUrl,widgetLang},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     fetch(baseUrl + "/api/widget/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -52,10 +40,6 @@
     })
       .then(function (res) {
         if (!res.ok) throw new Error("Session " + res.status);
-        console.debug("[ZedChat] session request ok");
-        // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE4',location:'public/widget.js:session-ok',message:'[ZEDCHAT_WIDGET_DEBUG] session request ok',data:{status:res.status,widgetId,baseUrl},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         return res.json();
       })
       .then(function (data) {
@@ -134,10 +118,6 @@
           "transform 0.3s " + EASE_IN;
 
         document.body.appendChild(iframe);
-        console.debug("[ZedChat] iframe appended");
-        // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE5',location:'public/widget.js:iframe-appended',message:'[ZEDCHAT_WIDGET_DEBUG] iframe appended',data:{iframeSrc:iframe.src},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
 
         /* ═══════════════════════════════════════════
            ENTRANCE ANIMATION — premium bubble pop
@@ -428,10 +408,6 @@
         });
       })
       .catch(function (err) {
-        console.error("[ZedChat] session request failed", err);
-        // #region agent log
-        fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-embed-debug',hypothesisId:'WE6',location:'public/widget.js:session-failed',message:'[ZEDCHAT_WIDGET_DEBUG] session request failed',data:{widgetId,baseUrl,errorMessage:err instanceof Error ? err.message : String(err)},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         console.error("[ZedChat] Failed:", err);
       });
   } catch (error) {

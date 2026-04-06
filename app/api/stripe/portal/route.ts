@@ -225,7 +225,9 @@ export async function POST(req: Request) {
       return_url: `${appUrl}/dashboard/settings?stripe=portal_return`,
       configuration: portalConfigurationId,
     };
-    if (cancelTargetSub) {
+    const shouldUseCancelFlow =
+      Boolean(cancelTargetSub) && !Boolean(cancelTargetSub?.cancel_at_period_end);
+    if (shouldUseCancelFlow && cancelTargetSub) {
       sessionParams.flow_data = {
         type: "subscription_cancel",
         subscription_cancel: {
@@ -238,6 +240,18 @@ export async function POST(req: Request) {
     try {
       portalSession = await stripe.billingPortal.sessions.create(sessionParams);
     } catch (portalCreateError: unknown) {
+      const retryWithoutCancelFlow =
+        shouldUseCancelFlow &&
+        portalCreateError instanceof Error &&
+        /already set to be canceled at period end/i.test(portalCreateError.message || "");
+      if (retryWithoutCancelFlow) {
+        const retryParams: Stripe.BillingPortal.SessionCreateParams = {
+          customer: stripeCustomerId,
+          return_url: `${appUrl}/dashboard/settings?stripe=portal_return`,
+          configuration: portalConfigurationId,
+        };
+        portalSession = await stripe.billingPortal.sessions.create(retryParams);
+      } else {
       const stripeErr = portalCreateError as {
         message?: string;
         code?: string;
@@ -272,6 +286,7 @@ export async function POST(req: Request) {
         },
         { status: 500 }
       );
+      }
     }
 
     return NextResponse.json({ url: portalSession.url });

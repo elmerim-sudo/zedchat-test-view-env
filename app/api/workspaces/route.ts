@@ -226,12 +226,30 @@ export async function GET() {
         const currentUserRoleRaw = chosenMembershipRow
           ? String(chosenMembershipRow.role || "").toLowerCase()
           : "";
+        const ownerEmailMatchesCurrentUser =
+          Boolean(canonicalOwner?.owner_email) &&
+          String(canonicalOwner?.owner_email || "").toLowerCase() ===
+            String(currentUser.email || "").toLowerCase();
+        const ownerUserIdMatchesCurrentUser =
+          Boolean(ownerUser?.owner_user_id) &&
+          String(ownerUser?.owner_user_id) === String(currentUser.id || "");
+        const isLegacyPrimaryWorkspaceWithoutMembership =
+          !chosenMembershipRow &&
+          !canonicalOwner?.owner_email &&
+          !ownerUser?.owner_user_id &&
+          String(currentUser.organization_id || "") === String(organizationId);
+        const fallbackCurrentUserRole: "owner" | null =
+          ownerEmailMatchesCurrentUser ||
+          ownerUserIdMatchesCurrentUser ||
+          isLegacyPrimaryWorkspaceWithoutMembership
+            ? "owner"
+            : null;
         const currentUserRole: "owner" | "admin" | "member" | null =
           currentUserRoleRaw === "owner" || currentUserRoleRaw === "admin" || currentUserRoleRaw === "member"
             ? currentUserRoleRaw
             : chosenMembershipRow
             ? "member"
-            : null;
+            : fallbackCurrentUserRole;
         const isOwnerForCurrentUser = currentUserRole === "owner";
         const isAdminForCurrentUser = currentUserRole === "admin";
         const workspaceName = meta?.business_name || `Workspace ${organizationId.slice(0, 8)}`;
