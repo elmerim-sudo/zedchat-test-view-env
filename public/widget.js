@@ -451,6 +451,10 @@
             return;
           }
 
+          if (state === "open" && currentState === "closed" && msg.intent !== "toggle") {
+            return;
+          }
+
           /* ─── Mobile → fullscreen ─── */
           if (isMobile()) {
             // #region agent log

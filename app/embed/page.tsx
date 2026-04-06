@@ -65,6 +65,7 @@ type ResizePayload = {
   height: string;
   borderRadius: string;
   state: "open" | "closed";
+  intent?: "init" | "toggle" | "content";
 };
 
 type EmbedChatMessage = {
@@ -200,10 +201,10 @@ const EmbedPage = () => {
      RESIZE — SAFE PATTERN
   ====================================================== */
 
-  const postResize = ({ width, height, borderRadius, state }: ResizePayload) => {
+  const postResize = ({ width, height, borderRadius, state, intent }: ResizePayload) => {
     if (typeof window === "undefined") return;
     window.parent?.postMessage(
-      { type: "resize", width, height, borderRadius, state },
+      { type: "resize", width, height, borderRadius, state, intent },
       "*"
     );
   };
@@ -236,6 +237,7 @@ const EmbedPage = () => {
       height: "60px",
       borderRadius: "30px",
       state: "closed",
+      intent: "init",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -250,6 +252,7 @@ const EmbedPage = () => {
         height: "520px",
         borderRadius: "16px",
         state: "open",
+        intent: "toggle",
       });
     } else {
       postResize({
@@ -257,6 +260,7 @@ const EmbedPage = () => {
         height: "60px",
         borderRadius: "30px",
         state: "closed",
+        intent: "toggle",
       });
     }
   };
@@ -365,6 +369,7 @@ const EmbedPage = () => {
             height: `${hPx}px`,
             borderRadius: "16px",
             state: "open",
+            intent: "content",
           },
           "*"
         );
