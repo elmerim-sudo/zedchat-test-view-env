@@ -151,6 +151,11 @@
         var bodyTopBackup = "";
         var bodyLeftBackup = "";
         var bodyRightBackup = "";
+        var htmlOverflowBackup = "";
+        var htmlPositionBackup = "";
+        var htmlTopBackup = "";
+        var htmlLeftBackup = "";
+        var htmlRightBackup = "";
         var bodyScrollLocked = false;
         var scrollYBackup = 0;
 
@@ -213,13 +218,23 @@
           bodyTopBackup = document.body.style.top || "";
           bodyLeftBackup = document.body.style.left || "";
           bodyRightBackup = document.body.style.right || "";
+          htmlOverflowBackup = document.documentElement.style.overflow || "";
+          htmlPositionBackup = document.documentElement.style.position || "";
+          htmlTopBackup = document.documentElement.style.top || "";
+          htmlLeftBackup = document.documentElement.style.left || "";
+          htmlRightBackup = document.documentElement.style.right || "";
           document.body.style.overflow = "hidden";
+          document.documentElement.style.overflow = "hidden";
           /* iOS Safari needs position fixed + top offset to truly lock */
           if (isIOS) {
             document.body.style.position = "fixed";
             document.body.style.top = -scrollYBackup + "px";
             document.body.style.left = "0";
             document.body.style.right = "0";
+            document.documentElement.style.position = "fixed";
+            document.documentElement.style.top = -scrollYBackup + "px";
+            document.documentElement.style.left = "0";
+            document.documentElement.style.right = "0";
           }
           bodyScrollLocked = true;
           // #region agent log
@@ -234,10 +249,15 @@
           if (!bodyScrollLocked) return;
           document.body.style.overflow = bodyOverflowBackup;
           document.body.style.position = bodyPositionBackup;
+          document.documentElement.style.overflow = htmlOverflowBackup;
+          document.documentElement.style.position = htmlPositionBackup;
           if (isIOS) {
             document.body.style.top = bodyTopBackup;
             document.body.style.left = bodyLeftBackup;
             document.body.style.right = bodyRightBackup;
+            document.documentElement.style.top = htmlTopBackup;
+            document.documentElement.style.left = htmlLeftBackup;
+            document.documentElement.style.right = htmlRightBackup;
             window.scrollTo(0, scrollYBackup);
           }
           bodyOverflowBackup = "";
@@ -245,6 +265,11 @@
           bodyTopBackup = "";
           bodyLeftBackup = "";
           bodyRightBackup = "";
+          htmlOverflowBackup = "";
+          htmlPositionBackup = "";
+          htmlTopBackup = "";
+          htmlLeftBackup = "";
+          htmlRightBackup = "";
           bodyScrollLocked = false;
           // #region agent log
           fetch('http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'e9c56f'},body:JSON.stringify({sessionId:'e9c56f',runId:'widget-scroll-debug',hypothesisId:'WS2',location:'public/widget.js:unlockBodyScroll:after',message:'[ZedChat SCROLL DEBUG] unlockBodyScroll applied',data:{bodyOverflowBackup,bodyPositionBackup,bodyStyleOverflow:document.body.style.overflow||'',bodyStylePosition:document.body.style.position||'',bodyTop:document.body.style.top||'',bodyLeft:document.body.style.left||'',bodyRight:document.body.style.right||'',scrollYBackup},timestamp:Date.now()})}).catch(()=>{});
