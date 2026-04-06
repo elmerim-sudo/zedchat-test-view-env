@@ -89,12 +89,13 @@
         s.overflow = "hidden";
         s.colorScheme = "none";
 
-        /* GPU acceleration — prevents iOS flicker */
-        s.transform = "translateZ(0)";
-        s.webkitTransform = "translateZ(0)";
-        s.willChange = "width, height, transform, opacity";
-        s.backfaceVisibility = "hidden";
-        s.webkitBackfaceVisibility = "hidden";
+        /* GPU acceleration helps desktop browsers, but iOS Safari can keep
+           a stale fullscreen hitbox on resized iframes if we force a 3D layer. */
+        s.transform = isIOS ? "none" : "translateZ(0)";
+        s.webkitTransform = isIOS ? "none" : "translateZ(0)";
+        s.willChange = isIOS ? "auto" : "width, height, transform, opacity";
+        s.backfaceVisibility = isIOS ? "" : "hidden";
+        s.webkitBackfaceVisibility = isIOS ? "" : "hidden";
 
         /* iOS-specific: prevent tap highlight and zoom */
         s.webkitTapHighlightColor = "transparent";
@@ -117,19 +118,25 @@
           "opacity 0.2s ease, " +
           "transform 0.3s " + EASE_IN;
 
+        function scaleTransform(scale) {
+          return (isIOS ? "" : "translateZ(0) ") + "scale(" + scale + ")";
+        }
+
         document.body.appendChild(iframe);
 
         /* ═══════════════════════════════════════════
            ENTRANCE ANIMATION — premium bubble pop
            ═══════════════════════════════════════════ */
         s.opacity = "0";
-        s.transform = "translateZ(0) scale(0.5)";
+        s.transform = scaleTransform(0.5);
+        s.webkitTransform = scaleTransform(0.5);
         requestAnimationFrame(function () {
           requestAnimationFrame(function () {
             s.transition =
               "opacity 0.5s " + EASE_OUT + ", transform 0.5s " + EASE_OUT;
             s.opacity = "1";
-            s.transform = "translateZ(0) scale(1)";
+            s.transform = scaleTransform(1);
+            s.webkitTransform = scaleTransform(1);
             /* After entrance, clear one-time transition */
             setTimeout(function () {
               s.transition = "";
@@ -159,6 +166,7 @@
         var bodyScrollLocked = false;
         var scrollYBackup = 0;
         var lastClosedAtMs = 0;
+        var safariHitboxRefreshTimer = null;
 
         /* ─── Responsive helpers ─── */
         function isMobile() {
@@ -236,6 +244,31 @@
           document.documentElement.style.right = htmlRightBackup;
         }
 
+        function scheduleSafariHitboxRefresh(delayMs) {
+          if (!isIOS) return;
+          if (safariHitboxRefreshTimer) clearTimeout(safariHitboxRefreshTimer);
+          safariHitboxRefreshTimer = setTimeout(function () {
+            var prevTransition = s.transition;
+            var prevTop = s.top;
+            var prevBottom = s.bottom;
+            var topNum = parseInt(prevTop, 10);
+            var bottomNum = parseInt(prevBottom, 10);
+            safariHitboxRefreshTimer = null;
+            s.transition = "none";
+            if (currentState === "closed" && !isNaN(bottomNum)) {
+              s.bottom = bottomNum + 1 + "px";
+              void iframe.offsetHeight;
+              s.bottom = prevBottom;
+            } else if (!isNaN(topNum)) {
+              s.top = topNum + 1 + "px";
+              void iframe.offsetHeight;
+              s.top = prevTop;
+            }
+            void iframe.offsetHeight;
+            s.transition = prevTransition;
+          }, delayMs);
+        }
+
         function lockBodyScroll() {
           if (bodyScrollLocked) return; /* already locked */
           scrollYBackup = window.scrollY || window.pageYOffset || 0;
@@ -294,7 +327,8 @@
           s.borderRadius = "50%";
           s.boxShadow = SHADOW_CLOSED;
           s.opacity = "1";
-          s.transform = "translateZ(0) scale(1)";
+          s.transform = scaleTransform(1);
+          s.webkitTransform = scaleTransform(1);
 
           if (resizeTimer) {
             cancelAnimationFrame(resizeTimer);
@@ -303,6 +337,7 @@
 
           /* Always release body scroll lock when closed. */
           unlockBodyScroll();
+          scheduleSafariHitboxRefresh(340);
         }
 
         function applyOpenDesktop() {
@@ -322,7 +357,8 @@
           s.borderRadius = lastOpenDesktop.borderRadius;
           s.boxShadow = SHADOW_OPEN;
           s.opacity = "1";
-          s.transform = "translateZ(0) scale(1)";
+          s.transform = scaleTransform(1);
+          s.webkitTransform = scaleTransform(1);
         }
 
         function applyOpenMobile() {
@@ -347,7 +383,9 @@
           s.borderRadius = "0";
           s.boxShadow = "none";
           s.opacity = "1";
-          s.transform = "translateZ(0) scale(1)";
+          s.transform = scaleTransform(1);
+          s.webkitTransform = scaleTransform(1);
+          scheduleSafariHitboxRefresh(440);
         }
 
         /* ─── Debounced reapply for resize events ─── */
@@ -432,7 +470,8 @@
           s.borderRadius = lastOpenDesktop.borderRadius;
           s.boxShadow = SHADOW_OPEN;
           s.opacity = "1";
-          s.transform = "translateZ(0) scale(1)";
+          s.transform = scaleTransform(1);
+          s.webkitTransform = scaleTransform(1);
         });
 
         /* ═══════════════════════════════════════════
