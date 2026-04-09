@@ -1,7 +1,7 @@
 "use client";
 
 import Script from "next/script";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { safeReadResponseJson } from "@/lib/fetch-json";
 
 export default function EmbedTestPage() {
@@ -13,6 +13,12 @@ export default function EmbedTestPage() {
   const [loadedWidgetId, setLoadedWidgetId] = useState<string | null>(null);
   const [loadedLang, setLoadedLang] = useState("fi");
   const [copied, setCopied] = useState(false);
+  /**
+   * Must match dashboard `EmbedCodeConfig`: use explicit canonical host when set,
+   * otherwise the **current** origin so /embed-test exercises this deployment’s
+   * widget.js + APIs (not a stale NEXT_PUBLIC_WEBSITE_URI → prod mismatch on localhost).
+   */
+  const [scriptHost, setScriptHost] = useState("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -59,14 +65,23 @@ export default function EmbedTestPage() {
     loadMetadata();
   }, [queryWidgetId, queryLang]);
 
-  const baseUrl = useMemo(
-    () => process.env.NEXT_PUBLIC_WEBSITE_URI || "http://localhost:3000",
-    []
-  );
+  useEffect(() => {
+    const env = process.env.NEXT_PUBLIC_WEBSITE_URI?.trim();
+    if (env) {
+      setScriptHost(env.replace(/\/$/, ""));
+      return;
+    }
+    if (typeof window !== "undefined") {
+      setScriptHost(window.location.origin);
+    }
+  }, []);
 
-  const snippet = widgetId.trim()
-    ? `<script src="${baseUrl}/widget.js" data-id="${widgetId.trim()}" data-lang="${lang}" defer></script>`
-    : "Add a widget ID below to generate the embed code.";
+  const snippet =
+    !scriptHost.trim()
+      ? "Resolving widget script host…"
+      : widgetId.trim()
+        ? `<script src="${scriptHost}/widget.js" data-id="${widgetId.trim()}" data-lang="${lang}" defer></script>`
+        : "Add a widget ID below to generate the embed code.";
 
   const handleLoadWidget = () => {
     const trimmedId = widgetId.trim();
@@ -216,10 +231,10 @@ export default function EmbedTestPage() {
         {snippet}
       </div>
 
-      {loadedWidgetId ? (
+      {loadedWidgetId && scriptHost ? (
         <Script
-          key={`${loadedWidgetId}-${loadedLang}`}
-          src={`${baseUrl}/widget.js`}
+          key={`${scriptHost}-${loadedWidgetId}-${loadedLang}`}
+          src={`${scriptHost}/widget.js`}
           data-id={loadedWidgetId}
           data-lang={loadedLang}
           strategy="afterInteractive"

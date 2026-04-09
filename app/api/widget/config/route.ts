@@ -137,10 +137,17 @@ export async function GET(req: Request) {
       });
     }
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       { language: lang, strings, metadata: normalizedMeta, sections: scopedSections },
       { status: 200 }
     );
+    const buildId =
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.VERCEL_DEPLOYMENT_ID ||
+      process.env.NODE_ENV ||
+      "local";
+    res.headers.set("X-ZedChat-Build", String(buildId).slice(0, 12));
+    return res;
   } catch (error) {
     console.error("Config Fetch Error:", error);
     return NextResponse.json(
