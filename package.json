@@ -10,6 +10,7 @@
     "start": "next start",
     "test:chat-engine": "npx tsx tests/chat-turn-engine.regression.ts",
     "test:sales-momentum": "npx tsx tests/sales-outcome-momentum.regression.ts",
+    "test:lead-binary": "npx tsx tests/configured-lead-binary-answers.regression.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",

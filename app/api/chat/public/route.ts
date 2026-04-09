@@ -105,6 +105,7 @@ import {
   conversationShowsQualifiedSalesMomentum,
   replyImpliesUngroundedCustomDeliverable,
 } from "@/lib/sales-outcome-momentum";
+import { normalizeBinaryLeadAnswer } from "@/lib/configured-lead-binary-answer";
 
 /* ─────────────────────────────────────────────
    TYPES
@@ -751,13 +752,6 @@ function isOutcomeLikeBinaryAssistantQuestion(text: string): boolean {
 function getExistingLeadQuestionAnswers(memory: RouteSalesMemory): Record<string, string> {
   const raw = memory.leadQuestionAnswers;
   return raw && typeof raw === "object" ? raw : {};
-}
-
-function normalizeBinaryLeadAnswer(value: string): string | null {
-  const n = normalize(value);
-  if (/^(kyllä|kylla|joo|juu|jep|jees|ok|okei|yes|yep|yeah|sure|absolutely|totta kai|tottakai|of course)$/i.test(n)) return String(value || "").trim();
-  if (/^(ei|en|ei kiitos|en kiitos|no|nope|not now|maybe later)$/i.test(n)) return String(value || "").trim();
-  return null;
 }
 
 function looksLikeBinaryAnswerText(value: string): boolean {
