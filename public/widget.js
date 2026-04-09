@@ -45,32 +45,6 @@
       .then(function (data) {
         if (!data || !data.token) throw new Error("Invalid session");
 
-        // #region agent log
-        fetch(
-          "http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Debug-Session-Id": "e9c56f",
-            },
-            body: JSON.stringify({
-              sessionId: "e9c56f",
-              location: "public/widget.js:session",
-              message: "host launcher session fields",
-              data: {
-                hasBrandColor: Boolean(data.brand_color),
-                hasLauncherBg: Boolean(data.launcher_background),
-                hasLauncherShadow: Boolean(data.launcher_box_shadow),
-                hypothesisId: "A",
-              },
-              timestamp: Date.now(),
-              hypothesisId: "A",
-            }),
-          }
-        ).catch(function () {});
-        // #endregion
-
         /* ═══════════════════════════════════════════
            DEVICE DETECTION
            ═══════════════════════════════════════════ */
