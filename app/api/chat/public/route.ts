@@ -101,6 +101,10 @@ import {
 import { userDeclinedCurrentLeadStep } from "@/lib/lead-negative-detection";
 import { buildRouteModelSystemPrompt, buildRouteRewritePrompt } from "@/lib/widget-chat-prompt";
 import { buildConfiguredLeadQuestionReply } from "@/lib/configured-lead-question-bridge";
+import {
+  conversationShowsQualifiedSalesMomentum,
+  replyImpliesUngroundedCustomDeliverable,
+} from "@/lib/sales-outcome-momentum";
 
 /* ─────────────────────────────────────────────
    TYPES
@@ -594,6 +598,7 @@ function shouldAskOutcomeAfterOpening(params: {
   explicitLeadInterest: boolean;
   leadCaptured: boolean;
   socialWellbeingTurn: boolean;
+  threadSalesMomentum?: boolean;
 }): boolean {
   const {
     turnIntent,
@@ -607,10 +612,12 @@ function shouldAskOutcomeAfterOpening(params: {
     explicitLeadInterest,
     leadCaptured,
     socialWellbeingTurn,
+    threadSalesMomentum,
   } = params;
 
   if (leadCaptured) return false;
   if (greetingModeActive || pureInfoModeActive || socialWellbeingTurn) return false;
+  if (threadSalesMomentum && substantiveUserTurnCount >= 3) return true;
   if (explicitContactOrDemo || explicitLeadInterest) return true;
   if (substantiveUserTurnCount < 2 || substantiveUserTurnCount > 5 || userTurnCount > 7) return false;
   if (isClarificationOrInterruption(lastUserText)) return false;
@@ -1613,6 +1620,17 @@ export async function POST(req: Request) {
     !explicitLeadInterest;
   const noiseUserMessage = isNoiseOnlyMessage(lastUserText);
 
+  const allUserMessagesJoined = (Array.isArray(messages) ? messages : [])
+    .filter((m: any) => m?.role === "user")
+    .map((m: any) => String(m?.content || "").trim())
+    .join("\n");
+  const threadSalesMomentum = conversationShowsQualifiedSalesMomentum({
+    allUserText: allUserMessagesJoined,
+    substantiveUserTurnCount,
+    concreteFitDepth: salesMemory.concreteFitDepth,
+    discoveryEngaged: Boolean(salesMemory.discoveryEngaged),
+  });
+
   const { focus: inferredDiscoveryFocus, known: discoveryKnown } = inferDiscoveryFocus({
     messages,
     lastUserText,
@@ -1640,7 +1658,7 @@ export async function POST(req: Request) {
     !salesMemory.leadCaptured &&
     !salesMemory.leadQuestionFlowPaused &&
     !socialWellbeingTurn &&
-    outcomeReadiness.ready &&
+    (outcomeReadiness.ready || (threadSalesMomentum && substantiveUserTurnCount >= 3)) &&
     (explicitLeadInterest || explicitContactOrDemoRequest(lastUserText) || userTurnCount >= 2);
 
   if (lastMessage?.role === "user") {
@@ -1893,7 +1911,8 @@ export async function POST(req: Request) {
     previousAssistantOutcomeLike &&
     lastUserLooksLikeClarificationOrInterruption &&
     !userAskedDirectFactualQuestion &&
-    !hasContactInfoInCurrentUserMessage;
+    !hasContactInfoInCurrentUserMessage &&
+    !threadSalesMomentum;
 
   if (!presetAssistantReply && forceBusinessNarrowingAfterSocial) {
     presetAssistantReply = buildDeterministicBusinessNarrowingReply({
@@ -1947,7 +1966,8 @@ export async function POST(req: Request) {
         explicitLeadInterest ||
         explicitContactOrDemoRequest(lastUserText) ||
         userDescribesProblemState(lastUserText) ||
-        userTurnCount >= 2);
+        userTurnCount >= 2 ||
+        (threadSalesMomentum && substantiveUserTurnCount >= 3));
     const deterministicQuestionAllowed =
       (Boolean(salesMemory.leadQuestionFlowUnlocked) || validConfiguredAnswerProgressedThisTurn || firstConfiguredQuestionStartAllowed) &&
       !Boolean(salesMemory.leadQuestionFlowPaused) &&
@@ -1992,6 +2012,7 @@ export async function POST(req: Request) {
     explicitLeadInterest,
     leadCaptured: Boolean(salesMemory.leadCaptured),
     socialWellbeingTurn,
+    threadSalesMomentum,
   });
 
   let reply = String(presetAssistantReply || "").trim();
@@ -2060,6 +2081,7 @@ export async function POST(req: Request) {
       reply.length > 320 ||
       (needsQuestion && !endsWithQuestion(reply)) ||
       (salesOutcomeConfig.mode === "lead" && !salesMemory.leadCaptured && hasLeadBookingHallucination(reply)) ||
+      replyImpliesUngroundedCustomDeliverable(reply, context) ||
       replyUsesBadPainAcknowledgment(reply) ||
       /\b(Tarjoamme|Autamme mielellämme|Great question|I'd be happy to help|Voinko auttaa muulla tavalla)\b/i.test(reply);
 
@@ -2103,6 +2125,10 @@ export async function POST(req: Request) {
     !leadPersistAttemptedThisTurn &&
     !deterministicContactCaptureChosen &&
     !askedConfiguredQuestionIdThisTurn &&
+    !(threadSalesMomentum &&
+      substantiveUserTurnCount >= 3 &&
+      salesOutcomeConfig.enabled &&
+      (salesOutcomeConfig.mode === "lead" || salesOutcomeConfig.mode === "booking")) &&
     (socialWellbeingTurn || preOutcomeFollowUpModes.has(greetingModeActive ? "greeting" : pureInfoModeActive ? "pure_info" : "discovery"));
 
   if (shouldEnforcePreOutcomeFollowUp && !endsWithQuestion(reply)) {

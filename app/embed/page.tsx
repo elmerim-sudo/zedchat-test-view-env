@@ -31,6 +31,11 @@ import {
   normalizeWidgetCtaFromApi,
   type WidgetChatCta,
 } from "@/components/widget/chat-cta-button";
+import {
+  brandHexToRgba,
+  lightenBrandHex,
+  normalizeWidgetBrandHex,
+} from "@/lib/widget-brand-color";
 
 const poppins = Poppins({
   subsets: ["latin"],
@@ -92,55 +97,8 @@ const AVATAR = "https://zedchat.fi/wp-content/uploads/2026/02/Zedchat-3.png";
    UI CONSTANTS
 ====================================================== */
 
-const FALLBACK_PRIMARY = "#7a5af8";
 const ONLINE_DOT_SIZE = 10;
 const ONLINE_DOT_COLOR = "#22c55e";
-
-/* ======================================================
-   COLOR UTILS (no deps)
-====================================================== */
-
-function normalizeHex(hex: string) {
-  const h = (hex || "").trim();
-  if (!h) return FALLBACK_PRIMARY;
-  if (/^#[0-9a-fA-F]{3}$/.test(h)) {
-    const r = h[1],
-      g = h[2],
-      b = h[3];
-    return `#${r}${r}${g}${g}${b}${b}`;
-  }
-  if (/^#[0-9a-fA-F]{6}$/.test(h)) return h;
-  return FALLBACK_PRIMARY;
-}
-
-function clamp(n: number, min = 0, max = 255) {
-  return Math.min(max, Math.max(min, n));
-}
-
-function hexToRgb(hex: string) {
-  const h = normalizeHex(hex).slice(1);
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  return { r, g, b };
-}
-
-function rgbToHex(r: number, g: number, b: number) {
-  const to = (x: number) => clamp(Math.round(x)).toString(16).padStart(2, "0");
-  return `#${to(r)}${to(g)}${to(b)}`;
-}
-
-function lighten(hex: string, amt: number) {
-  const { r, g, b } = hexToRgb(hex);
-  const a = Math.min(1, Math.max(0, amt));
-  return rgbToHex(r + (255 - r) * a, g + (255 - g) * a, b + (255 - b) * a);
-}
-
-function rgba(hex: string, alpha: number) {
-  const { r, g, b } = hexToRgb(hex);
-  const a = Math.min(1, Math.max(0, alpha));
-  return `rgba(${r},${g},${b},${a})`;
-}
 
 /* ======================================================
    COMPONENT
@@ -609,7 +567,17 @@ const EmbedPage = () => {
      BRAND COLORS (derived)
   ====================================================== */
 
-  const primary = normalizeHex(metadata?.color || FALLBACK_PRIMARY);
+  const primary = normalizeWidgetBrandHex(metadata?.color);
+
+  useLayoutEffect(() => {
+    if (!metadata) return;
+    const resolved = normalizeWidgetBrandHex(metadata.color);
+    document.documentElement.style.setProperty("--zc-primary", resolved);
+    return () => {
+      document.documentElement.style.removeProperty("--zc-primary");
+    };
+  }, [metadata?.id, metadata?.color]);
+
   const brandingEnabled = normalizeBoolean(
     metadata?.branding_enabled,
     DEFAULT_BRANDING_ENABLED
@@ -636,14 +604,14 @@ const EmbedPage = () => {
     }
   }, [widgetId, brandingEnabled, brandingText, brandingUrl, brandingOpenInNewTab]);
   const g1 = primary;
-  const g2 = lighten(primary, 0.12);
+  const g2 = lightenBrandHex(primary, 0.12);
   const botAvatarSrc =
     typeof metadata?.bot_avatar_url === "string" && metadata.bot_avatar_url.trim()
       ? metadata.bot_avatar_url.trim()
       : AVATAR;
 
-  const shadowBrand = `0 14px 28px ${rgba(primary, 0.28)}, 0 8px 20px rgba(0,0,0,.16)`;
-  const shadowBrandSoft = `0 10px 22px ${rgba(primary, 0.14)}, 0 6px 14px rgba(15,23,42,.09)`;
+  const shadowBrand = `0 14px 28px ${brandHexToRgba(primary, 0.28)}, 0 8px 20px rgba(0,0,0,.16)`;
+  const shadowBrandSoft = `0 10px 22px ${brandHexToRgba(primary, 0.14)}, 0 6px 14px rgba(15,23,42,.09)`;
 
   // Apple-ish radiuses (soft, consistent)
   const R_BUBBLE = 18; // base bubble radius
@@ -762,7 +730,7 @@ const EmbedPage = () => {
         overflowX: "hidden",
         touchAction: "pan-y",
         background: `
-          radial-gradient(340px 150px at 15% -12%, ${rgba(primary, 0.08)}, transparent 62%),
+          radial-gradient(340px 150px at 15% -12%, ${brandHexToRgba(primary, 0.08)}, transparent 62%),
           linear-gradient(180deg,#f9fafc,#f4f6fa)
         `,
         boxShadow:
@@ -885,7 +853,7 @@ const EmbedPage = () => {
                     {!isUser && msg.lead_saved ? (
                       <p
                         className="text-[10px] font-medium px-1"
-                        style={{ color: rgba(primary, 0.75) }}
+                        style={{ color: brandHexToRgba(primary, 0.75) }}
                       >
                         {typeof msg.lead_status_line === "string" &&
                         msg.lead_status_line.trim()
@@ -924,16 +892,16 @@ const EmbedPage = () => {
                               style={{
                                 color: "#3f3f46",
                                 background: active
-                                  ? `linear-gradient(180deg, ${rgba(primary, 0.12)}, ${rgba(
+                                  ? `linear-gradient(180deg, ${brandHexToRgba(primary, 0.12)}, ${brandHexToRgba(
                                       primary,
                                       0.08
                                     )})`
                                   : "linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.88))",
                                 border: active
-                                  ? `1px solid ${rgba(primary, 0.22)}`
+                                  ? `1px solid ${brandHexToRgba(primary, 0.22)}`
                                   : "1px solid rgba(15,23,42,.08)",
                                 boxShadow: active
-                                  ? `0 8px 14px ${rgba(primary, 0.10)}`
+                                  ? `0 8px 14px ${brandHexToRgba(primary, 0.10)}`
                                   : "0 5px 10px rgba(15,23,42,.04)",
                               }}
                             >
@@ -1000,7 +968,7 @@ const EmbedPage = () => {
               border: "1px solid rgba(15,23,42,.08)",
               background: "linear-gradient(180deg,#ffffff,#fbfcff)",
               boxShadow: input.trim()
-                ? `0 0 0 2px ${rgba(primary, 0.11)}, 0 12px 24px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)`
+                ? `0 0 0 2px ${brandHexToRgba(primary, 0.11)}, 0 12px 24px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.9)`
                 : "0 10px 22px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.92)",
             }}
           >
@@ -1049,7 +1017,7 @@ const EmbedPage = () => {
                       background: `linear-gradient(135deg, ${g1}, ${g2})`,
                       color: "white",
                       border: "1px solid rgba(255,255,255,.18)",
-                      boxShadow: `0 8px 14px ${rgba(primary, 0.24)}, inset 0 1px 0 rgba(255,255,255,.2)`,
+                      boxShadow: `0 8px 14px ${brandHexToRgba(primary, 0.24)}, inset 0 1px 0 rgba(255,255,255,.2)`,
                     }
                   : { border: "1px solid rgba(0,0,0,.04)" }
               }

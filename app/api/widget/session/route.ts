@@ -1,5 +1,6 @@
 import { db } from "@/db/client";
 import { chatBotMetadata, widgets } from "@/db/schema";
+import { hostLauncherStylesFromBrandHex } from "@/lib/widget-brand-color";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { SignJWT } from "jose";
@@ -93,7 +94,14 @@ export async function POST(req: Request) {
       .setExpirationTime("2h")
       .sign(secret);
 
-    const response = NextResponse.json({ token });
+    const launcher = hostLauncherStylesFromBrandHex(bot.color);
+
+    const response = NextResponse.json({
+      token,
+      brand_color: launcher.brandColor,
+      launcher_background: launcher.launcher_background,
+      launcher_box_shadow: launcher.launcher_box_shadow,
+    });
     const corsOrigin = resolveEmbedCorsOrigin(requestOrigin);
     response.headers.set("Access-Control-Allow-Origin", corsOrigin);
     if (corsOrigin !== "*") {

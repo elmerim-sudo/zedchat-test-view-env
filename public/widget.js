@@ -45,6 +45,32 @@
       .then(function (data) {
         if (!data || !data.token) throw new Error("Invalid session");
 
+        // #region agent log
+        fetch(
+          "http://127.0.0.1:7553/ingest/e844a006-794d-433f-ba95-dbf941662c0d",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Debug-Session-Id": "e9c56f",
+            },
+            body: JSON.stringify({
+              sessionId: "e9c56f",
+              location: "public/widget.js:session",
+              message: "host launcher session fields",
+              data: {
+                hasBrandColor: Boolean(data.brand_color),
+                hasLauncherBg: Boolean(data.launcher_background),
+                hasLauncherShadow: Boolean(data.launcher_box_shadow),
+                hypothesisId: "A",
+              },
+              timestamp: Date.now(),
+              hypothesisId: "A",
+            }),
+          }
+        ).catch(function () {});
+        // #endregion
+
         /* ═══════════════════════════════════════════
            DEVICE DETECTION
            ═══════════════════════════════════════════ */
@@ -118,10 +144,18 @@
         launcherStyle.padding = "0";
         launcherStyle.border = "0";
         launcherStyle.borderRadius = "50%";
-        launcherStyle.background =
+        var defaultLauncherBg =
           "linear-gradient(135deg, rgb(79, 57, 246), rgb(122, 90, 248))";
-        launcherStyle.boxShadow =
+        var defaultLauncherShadow =
           "0 14px 28px rgba(79,57,246,0.28), 0 8px 20px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.28)";
+        launcherStyle.background =
+          typeof data.launcher_background === "string" && data.launcher_background
+            ? data.launcher_background
+            : defaultLauncherBg;
+        launcherStyle.boxShadow =
+          typeof data.launcher_box_shadow === "string" && data.launcher_box_shadow
+            ? data.launcher_box_shadow
+            : defaultLauncherShadow;
         launcherStyle.display = "none";
         launcherStyle.pointerEvents = "none";
         launcherStyle.cursor = "pointer";
