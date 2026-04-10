@@ -59,10 +59,6 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Debug (voi poistaa myöhemmin)
-  console.log("[MIDDLEWARE] path:", pathname + search);
-  console.log("[MIDDLEWARE] isAuthenticated:", isAuthenticated);
-
   // Mobile block dashboardille
   const userAgent = request.headers.get("user-agent");
   if (pathname.startsWith("/dashboard") && isMobile(userAgent)) {

@@ -282,16 +282,6 @@ const EmbedPage = () => {
         setMetadata(data.metadata);
         setSections(data.sections || []);
 
-        if (process.env.NODE_ENV !== "production") {
-          console.info("[WIDGET RENDER METADATA]", {
-            widgetId,
-            branding_enabled: data?.metadata?.branding_enabled,
-            branding_text: data?.metadata?.branding_text,
-            branding_url: data?.metadata?.branding_url,
-            branding_open_in_new_tab: data?.metadata?.branding_open_in_new_tab,
-          });
-        }
-
         setMessages([
           {
             role: "assistant",
@@ -374,28 +364,13 @@ const EmbedPage = () => {
     const trimmedInput = input.trim();
     const userTurnCount = messages.filter((msg) => msg.role === "user").length + 1;
     const turnKey = `${activeSection || "none"}|${trimmedInput}|${userTurnCount}`;
-    const latestConversationId =
-      [...messages].reverse().find((msg) => typeof msg.conversation_id === "string" && msg.conversation_id.trim())?.conversation_id || null;
     if (!trimmedInput || !token || isTyping || inFlightTurnKeyRef.current === turnKey) {
-      if (process.env.NODE_ENV !== "production" && trimmedInput) {
-        console.log(
-          "[CHAT_429_DEBUG]",
-          JSON.stringify({
-            source: "duplicate_request",
-            sessionId: latestConversationId,
-            widgetId,
-            turnHash: turnKey,
-            userTurnCount,
-            lastUserTextPreview: trimmedInput.slice(0, 160),
-            sameTurnAlreadyProcessed: true,
-          })
-        );
-      }
       return;
     }
 
     const currentSection = sections.find((s) => s.name === activeSection);
     const sourceIds = currentSection?.source_ids || [];
+    const resolvedWidgetLang = normalizeWidgetLang(widgetLang);
 
     const userMsg: EmbedChatMessage = {
       role: "user",
@@ -417,6 +392,7 @@ const EmbedPage = () => {
         body: JSON.stringify({
           messages: [...messages, userMsg],
           knowledge_source_ids: sourceIds,
+          ...(resolvedWidgetLang ? { widget_lang: resolvedWidgetLang } : {}),
         }),
       });
 
@@ -459,20 +435,6 @@ const EmbedPage = () => {
         ]);
       } else {
         const locale = normalizeWidgetLang(widgetLang) || "fi";
-        if (process.env.NODE_ENV !== "production" && res.status === 429) {
-          console.log(
-            "[CHAT_429_DEBUG]",
-            JSON.stringify({
-              source: parsedError?.source || "route_limit",
-              sessionId: latestConversationId,
-              widgetId,
-              turnHash: turnKey,
-              userTurnCount,
-              lastUserTextPreview: trimmedInput.slice(0, 160),
-              sameTurnAlreadyProcessed: false,
-            })
-          );
-        }
         const devReason =
           process.env.NODE_ENV !== "production"
             ? (parsedError?.reason || parsedError?.error || "").toString().trim()
@@ -592,17 +554,6 @@ const EmbedPage = () => {
     metadata?.branding_open_in_new_tab,
     DEFAULT_BRANDING_OPEN_IN_NEW_TAB
   );
-  useEffect(() => {
-    if (process.env.NODE_ENV !== "production") {
-      console.info("[WIDGET FOOTER BRANDING]", {
-        widgetId,
-        brandingEnabled,
-        brandingText,
-        brandingUrl,
-        brandingOpenInNewTab,
-      });
-    }
-  }, [widgetId, brandingEnabled, brandingText, brandingUrl, brandingOpenInNewTab]);
   const g1 = primary;
   const g2 = lightenBrandHex(primary, 0.12);
   const botAvatarSrc =

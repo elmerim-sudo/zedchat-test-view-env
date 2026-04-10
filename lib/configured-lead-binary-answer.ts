@@ -22,14 +22,17 @@ export function normalizeBinaryLeadAnswer(value: string): string | null {
   const n = normalizeForBinaryMatch(raw);
 
   if (
-    /^(kyllä|kylla|joo|juu|jep|jees|ok|okei|yes|yep|yeah|sure|absolutely|totta kai|tottakai|of course)$/i.test(
+    /^(kyllä|kylla|joo|juu|jep|jees|ok|okei|yes|yep|yeah|yup|sure|absolutely|totta kai|tottakai|of course|oui|si|sí|sì|ja|jawohl|sim|oui merci|si gracias)$/iu.test(
       n
     )
   ) {
     return raw;
   }
+  if (/^(nah|nope)$/i.test(n)) {
+    return raw;
+  }
   if (
-    /^(ei|en|ei kiitos|en kiitos|no|nope|not now|maybe later)$/i.test(n)
+    /^(ei|en|ei kiitos|en kiitos|no|nope|not now|maybe later|non|nein|nej|não|nao|non merci)$/iu.test(n)
   ) {
     return raw;
   }
@@ -39,8 +42,24 @@ export function normalizeBinaryLeadAnswer(value: string): string | null {
   const maxLen = 72;
   if (n.length > maxLen) return null;
 
-  const yesPrefixes = ["kyllä ", "kylla ", "joo ", "juu ", "yes ", "yep ", "yeah ", "sure "];
-  const noPrefixes = ["ei ", "en ", "no ", "nope "];
+  const yesPrefixes = [
+    "kyllä ",
+    "kylla ",
+    "joo ",
+    "juu ",
+    "yes ",
+    "yep ",
+    "yeah ",
+    "sure ",
+    "oui ",
+    "si ",
+    "sí ",
+    "sì ",
+    "ja ",
+    "sim ",
+    "jawohl ",
+  ];
+  const noPrefixes = ["ei ", "en ", "no ", "nope ", "non ", "nein ", "nej ", "não ", "nao "];
   for (const p of yesPrefixes) {
     if (n.startsWith(p)) return raw;
   }

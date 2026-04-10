@@ -420,16 +420,6 @@ export async function POST(req: NextRequest) {
 
     const type = String(body.type ?? "").trim();
 
-    if (process.env.NODE_ENV !== "production") {
-      console.info("[KB DEBUG] save_route_in", {
-        body,
-        sourceId: body?.id ?? null,
-        content: typeof body?.content === "string" ? body.content : null,
-        organizationId: orgCtx.activeOrganizationId,
-        userEmail: orgCtx.userEmail,
-      });
-    }
-
     if (type === "website") {
       const zenUrl = new URL("https://api.zenrows.com/v1/");
       zenUrl.searchParams.set("apikey", process.env.ZENROWS_API_KEY!);
@@ -462,14 +452,6 @@ export async function POST(req: NextRequest) {
         source_url: String(body.url ?? ""),
         content: markdown,
       });
-      if (process.env.NODE_ENV !== "production") {
-        console.info("[KB DEBUG] db_write", {
-          sourceId: body.url,
-          contentBeingSaved: markdown,
-          organizationId: orgCtx.activeOrganizationId,
-          type: "website",
-        });
-      }
     } else if (type === "text") {
       const title = String(body.title ?? "").trim();
       const content = String(body.content ?? "");
@@ -487,14 +469,6 @@ export async function POST(req: NextRequest) {
         status: "active",
         content: content,
       });
-      if (process.env.NODE_ENV !== "production") {
-        console.info("[KB DEBUG] db_write", {
-          sourceId: title,
-          contentBeingSaved: content,
-          organizationId: orgCtx.activeOrganizationId,
-          type: "text",
-        });
-      }
     } else {
       return storeErrorJson(
         400,

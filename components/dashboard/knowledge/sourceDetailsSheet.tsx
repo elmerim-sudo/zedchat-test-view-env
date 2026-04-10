@@ -32,13 +32,6 @@ const SourceDetailsSheet = ({
 
   if (!selectedSource) return null;
 
-  if (process.env.NODE_ENV !== "production") {
-    console.info("[KB DEBUG] preview_render", {
-      selectedSourceId: selectedSource.id,
-      previewContent: selectedSource.content,
-    });
-  }
-
   const handleDelete = async () => {
     if (!selectedSource || isDeleting) return;
 

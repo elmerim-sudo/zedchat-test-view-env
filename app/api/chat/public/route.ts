@@ -106,6 +106,10 @@ import {
   replyImpliesUngroundedCustomDeliverable,
 } from "@/lib/sales-outcome-momentum";
 import { normalizeBinaryLeadAnswer } from "@/lib/configured-lead-binary-answer";
+import {
+  assistantTextLooksPolarLeadQuestion,
+  leadQuestionLabelIsPolarBinary,
+} from "@/lib/lead-polar-question";
 
 /* ─────────────────────────────────────────────
    TYPES
@@ -137,13 +141,6 @@ type ChatResponse = {
     url: string;
     type: "lead" | "product" | "booking";
     variant: "primary" | "secondary";
-  };
-  cta_debug?: {
-    mode: string;
-    enabled: boolean;
-    turnIntent: string;
-    ctaCreated: boolean;
-    ctaUrl: string | null;
   };
 };
 
@@ -184,6 +181,7 @@ type ChatRequestBody = {
   messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
   knowledge_source_ids: string[];
   organizationId: string | null;
+  widget_lang?: "fi" | "en" | "fr" | "sv" | "de" | "es" | "pt";
 };
 
 type LeadQuestionLike = {
@@ -719,9 +717,7 @@ function hasLeadBookingHallucination(reply: string): boolean {
 }
 
 function isBinaryLeadQuestionLabel(label: string): boolean {
-  return /^(kiinnostaisiko|kiinnostaako|kinnostaisiko|kiinostaako|haluaisitko|haluatko|olisiko|onko|voisitko|sopisiko|kävisikö|kayvisiko|would you like|are you interested|do you want|does that sound|shall we|want to|book|quote|inspection|demo)/i.test(
-    normalize(label)
-  );
+  return leadQuestionLabelIsPolarBinary(label);
 }
 
 function isLocationLikeLeadText(text: string): boolean {
@@ -743,10 +739,7 @@ function isContactLikeLeadText(text: string): boolean {
 }
 
 function isOutcomeLikeBinaryAssistantQuestion(text: string): boolean {
-  if (!/[?？]/.test(String(text || ""))) return false;
-  return /\b(kiinnostaisiko|kinnostaisiko|kiinostaako|haluaisitko|haluatko|olisiko|onko|voisitko|sopisiko|kävisikö|kayvisiko|would you|do you want|are you interested|does that sound|want to|book|varata|tarkastus|inspection|demo|quote|arvio)\b/i.test(
-    normalize(text)
-  );
+  return assistantTextLooksPolarLeadQuestion(text);
 }
 
 function getExistingLeadQuestionAnswers(memory: RouteSalesMemory): Record<string, string> {
@@ -1056,6 +1049,7 @@ function isAffirmativeToBookingOffer(lastUserText: string, previousAssistantText
 const chatBodySchema = z.object({
   organizationId: z.string().trim().min(1).max(128).optional(),
   knowledge_source_ids: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  widget_lang: z.enum(["fi", "en", "fr", "sv", "de", "es", "pt"]).optional(),
   messages: z
     .array(
       z.object({
@@ -1074,6 +1068,7 @@ function parseChatRequestBody(raw: unknown): ChatRequestBody | null {
     messages: parsed.data.messages,
     knowledge_source_ids: parsed.data.knowledge_source_ids ?? [],
     organizationId: parsed.data.organizationId ?? null,
+    widget_lang: parsed.data.widget_lang,
   };
 }
 
@@ -1167,13 +1162,6 @@ async function buildModelReply(params: {
 
 export async function POST(req: Request) {
   const isDev = process.env.NODE_ENV !== "production";
-  const outcomeDebug = (params: {
-    message: string;
-    data?: Record<string, unknown>;
-  }) => {
-    if (!isDev) return;
-    console.log(`[OUTCOME_DEBUG] ${params.message}`, params.data || {});
-  };
 
   const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
   const token = authHeader?.split(" ")[1];
@@ -1341,6 +1329,7 @@ export async function POST(req: Request) {
     lastUserText,
     recentUserMessages: extractRecentUserMessages(messages, 10),
     acceptLanguageHeader: req.headers.get("accept-language"),
+    widgetLangHint: parsedBody.widget_lang ?? null,
   });
   const replyLang: "fi" | "en" = resolvedReplyLang === "fi" ? "fi" : "en";
 
@@ -1689,18 +1678,6 @@ export async function POST(req: Request) {
     }
   }
 
-  outcomeDebug({
-    message: "lead state after unlock evaluation",
-    data: {
-      leadQuestionFlowUnlocked: Boolean(salesMemory.leadQuestionFlowUnlocked),
-      leadQuestionFlowPaused: Boolean(salesMemory.leadQuestionFlowPaused),
-      configuredQuestionsComplete,
-      canCaptureLeadEmail,
-      socialWellbeingTurn,
-      outcomeReadiness: outcomeReadiness.reason,
-    },
-  });
-
   // EARLY LEAD CAPTURE PERSIST — never let model override this path.
   if (
     lastMessage?.role === "user" &&
@@ -1712,16 +1689,6 @@ export async function POST(req: Request) {
     const captureEmail = userEmailCandidate && isValidEmail(userEmailCandidate) ? userEmailCandidate : null;
     const capturePhone = !captureEmail && userPhoneCandidate && isValidPhone(userPhoneCandidate) ? userPhoneCandidate : null;
     const contactToCapture = captureEmail || (capturePhone ? `${capturePhone.replace(/[\s\-().]/g, "")}@phone.lead` : null);
-
-    outcomeDebug({
-      message: "contact detection before persist",
-      data: {
-        hasContactInfoInCurrentUserMessage,
-        captureEmail: captureEmail ?? null,
-        capturePhone: capturePhone ?? null,
-        contactToCapture: contactToCapture ?? null,
-      },
-    });
 
     if (contactToCapture) {
       leadPersistAttemptedThisTurn = true;
@@ -1850,17 +1817,6 @@ export async function POST(req: Request) {
                 }
               : {}),
             ...(cta ? { cta } : {}),
-            ...(isDev
-              ? {
-                  cta_debug: {
-                    mode: outcomeContext.mode,
-                    enabled: salesOutcomeConfig.enabled,
-                    turnIntent,
-                    ctaCreated: Boolean(cta),
-                    ctaUrl: cta?.url ?? null,
-                  },
-                }
-              : {}),
           };
 
           return NextResponse.json(payload);
@@ -2275,28 +2231,6 @@ export async function POST(req: Request) {
     }
   }
 
-  if (isDev) {
-    const leadSavedStr = leadPersistFailedThisTurn
-      ? "failed"
-      : leadCapturedThisTurn
-      ? "yes"
-      : leadDuplicateThisTurn
-      ? "duplicate"
-      : "no";
-
-    console.log(
-      "[CHAT_DECISION]",
-      JSON.stringify({
-        mode: salesOutcomeConfig.mode,
-        turnIntent,
-        leadSaved: leadSavedStr,
-        rewriteUsed: rewriteUsedForTurn,
-        askedConfiguredQuestionIdThisTurn,
-        configuredQuestionsComplete,
-      })
-    );
-  }
-
   const payload: ChatResponse = {
     response: reply,
     conversation_id: sessionId!,
@@ -2312,17 +2246,6 @@ export async function POST(req: Request) {
         }
       : {}),
     ...(cta ? { cta } : {}),
-    ...(isDev
-      ? {
-          cta_debug: {
-            mode: outcomeContext.mode,
-            enabled: salesOutcomeConfig.enabled,
-            turnIntent,
-            ctaCreated: Boolean(cta),
-            ctaUrl: cta?.url ?? null,
-          },
-        }
-      : {}),
   };
   return NextResponse.json(payload);
 }

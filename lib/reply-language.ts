@@ -37,15 +37,34 @@ function parseAcceptLanguage(header: string | null | undefined): ReplyLang | nul
   return null;
 }
 
+const WIDGET_LANG_SET = new Set<ReplyLang>(["fi", "en", "fr", "sv", "de", "es", "pt"]);
+
+function coerceWidgetLangHint(raw: string | null | undefined): ReplyLang | null {
+  const s = String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .slice(0, 12);
+  if (!s) return null;
+  return WIDGET_LANG_SET.has(s as ReplyLang) ? (s as ReplyLang) : null;
+}
+
 /**
  * Infer reply language from the latest user text and recent user messages (same thread).
  * Use for all backend-visible strings in /api/chat/public and related flows.
+ *
+ * When `widgetLangHint` is set (from embed `data-lang`), it wins so outcome copy matches
+ * the configured widget language instead of guessing from the visitor's typing.
  */
 export function resolveReplyLanguage(params: {
   lastUserText: string;
   recentUserMessages: string[];
   acceptLanguageHeader?: string | null;
+  /** Explicit locale from widget embed (e.g. data-lang) — strongest signal */
+  widgetLangHint?: string | null;
 }): ReplyLang {
+  const fromWidget = coerceWidgetLangHint(params.widgetLangHint);
+  if (fromWidget) return fromWidget;
+
   const last = String(params.lastUserText || "");
   const recent = Array.isArray(params.recentUserMessages) ? params.recentUserMessages : [];
 

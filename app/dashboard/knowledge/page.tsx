@@ -132,31 +132,11 @@ const Page = () => {
         formData.append("type", data.type);
         formData.append("file", data.file);
 
-        if (process.env.NODE_ENV !== "production") {
-          console.info("[KB DEBUG] save_request", {
-            selectedSourceId: null,
-            payload: {
-              type: data.type,
-              fileName: data.file?.name,
-              fileSize: data.file?.size,
-            },
-            endpoint,
-            method: "POST",
-          });
-        }
         response = await fetch(endpoint, {
           method: "POST",
           body: formData,
         });
       } else {
-        if (process.env.NODE_ENV !== "production") {
-          console.info("[KB DEBUG] save_request", {
-            selectedSourceId: null,
-            payload: data,
-            endpoint,
-            method: "POST",
-          });
-        }
         response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -207,16 +187,6 @@ const Page = () => {
 
       const res = await fetch("/api/knowledge/fetch");
       const newData = await res.json();
-      if (process.env.NODE_ENV !== "production") {
-        console.info("[KB DEBUG] source_list", {
-          sourceIds: (newData.sources || []).map((s: KnowledgeSource) => s.id),
-          names: (newData.sources || []).map((s: KnowledgeSource) => s.name),
-          contentPreview: (newData.sources || []).map((s: KnowledgeSource) => ({
-            id: s.id,
-            preview: String(s.content || "").slice(0, 120),
-          })),
-        });
-      }
       setKnowledgeSources(newData.sources);
       setIsAddOpen(false);
     } catch (error) {
@@ -230,12 +200,6 @@ const Page = () => {
   };
 
   const handleSourceClick = (source: KnowledgeSource) => {
-    if (process.env.NODE_ENV !== "production") {
-      console.info("[KB DEBUG] preview_render", {
-        selectedSourceId: source.id,
-        previewContent: source.content,
-      });
-    }
     setSelectedSource(source);
     setIsSheetOpen(true);
   };

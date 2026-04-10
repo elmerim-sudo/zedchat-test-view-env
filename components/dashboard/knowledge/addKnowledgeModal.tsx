@@ -105,29 +105,12 @@ const AddKnowledgeModal = ({
       }
       data.title = docsTitle;
       data.content = docsContent;
-      if (process.env.NODE_ENV !== "production") {
-        console.info("[KB DEBUG] editor_state", {
-          selectedSourceId: null,
-          currentEditorValue: docsContent,
-          title: docsTitle,
-          type: defaultTab,
-        });
-      }
     } else if (defaultTab === "upload") {
       if (!uploadedFile) {
         setError(kb.errSelectFile);
         return;
       }
       data.file = uploadedFile;
-    }
-
-    if (process.env.NODE_ENV !== "production") {
-      console.info("[KB DEBUG] save_request", {
-        selectedSourceId: null,
-        payload: data,
-        endpoint: "/api/knowledge/store",
-        method: "POST",
-      });
     }
 
     try {
